@@ -34,6 +34,8 @@
       releaseFpaDeg: -finite(input.diveAngleDeg, "Dive Angle"),
       windDirectionDeg: finite(input.windDirectionDeg, "Wind Direction"),
       windSpeedMps: finite(input.windSpeedKt, "Wind Speed") * MPS_PER_KT,
+      // AG BDP v0.4 (bdp-v04-core.mjs) takes knots only and drops windSpeedMps; the Rev1.9 core reads windSpeedMps.
+      windSpeedKt: finite(input.windSpeedKt, "Wind Speed"),
       initialSpeedValue: finite(input.initialSpeedValue, "Initial Speed"),
       initialSpeedMode: input.initialSpeedMode,
       initialAltitudeMslFt: finite(input.rollInStartAltitudeMslFt, "Roll-in Start Altitude"),
