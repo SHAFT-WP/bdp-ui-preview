@@ -267,7 +267,7 @@
   // Level-turn Roll-in range: raw Dive Angle below 10° (AG BDP SPEC §5 / §6.2). BDPV2Core owns the
   // boundary and the G × cos(Bank) = 1 helpers. Dive 0° additionally selects level delivery (MAP
   // input), which stays tied to state.levelMode.
-  // Capabilities of the loaded core (bdp-app.mjs loads bdp-v04-core.mjs, AG BDP v0.4, owner 2026-11-30). With v0.4
+  // Capabilities of the loaded core (bdp-app.mjs loads bdp-core-v1.1.mjs, AG BDP v0.4, owner 2026-11-30). With v0.4
   // the Roll-in Bank Angle is a result and Dive 0° takes the Tracking Time as input (no Level MAP input).
   function bankIsResult() {
     return Boolean(global.BDPV2Core && global.BDPV2Core.rollInBankIsResult);
