@@ -186,8 +186,10 @@ function normalizeLoftDtosInput(rawInput) {
   const semDelaySec = finite("semDelaySec", rawInput.semDelaySec ?? LOFT_EGRESS_MODEL_V1_1B.defaults.semDelaySec);
   if (semDelaySec < 0) throw new RangeError("semDelaySec must be >= 0");
   const semTurnDirection = choice("semTurnDirection", rawInput.semTurnDirection, LOFT_EGRESS_MODEL_V1_1B.directions, LOFT_EGRESS_MODEL_V1_1B.defaults.semTurnDirection);
-  const semTurnBankDeg = finite("semTurnBankDeg", rawInput.semTurnBankDeg ?? LOFT_EGRESS_MODEL_V1_1B.defaults.semTurnBankDeg);
-  if (!(semTurnBankDeg >= 60 && semTurnBankDeg <= 150)) throw new RangeError("semTurnBankDeg must be in [60, 150]");
+  const semTurnBankDeg = optionalFinite("semTurnBankDeg", rawInput.semTurnBankDeg);
+  if (semTurnBankDeg !== null && !(semTurnBankDeg >= 60 && semTurnBankDeg <= 150)) {
+    throw new RangeError("semTurnBankDeg must be in [60, 150]");
+  }
   const semTurnG = finite("semTurnG", rawInput.semTurnG ?? LOFT_EGRESS_MODEL_V1_1B.defaults.semTurnG);
   if (!(semTurnG > 1 && semTurnG <= 9)) throw new RangeError("semTurnG must be > 1 and <= 9");
   const semTurnDeg = finite("semTurnDeg", rawInput.semTurnDeg ?? LOFT_EGRESS_MODEL_V1_1B.defaults.semTurnDeg);
@@ -403,6 +405,9 @@ function evaluateSemEndRangeAtAngle(angleDeg, ctx) {
     ballisticConfig: ctx.input.ballisticConfig,
     collectSamples: false,
   });
+  const targetLevelOffAltitudeMslFt = ctx.input.deliveryMode === "DTOS"
+    ? Math.min(ctx.input.initialAltitudeMslFt, ctx.pupAltitudeMslFt)
+    : ctx.input.initialAltitudeMslFt;
   const egress = integrateLoftEgress({
     releaseAltitudeMslFt: pullUp.release.altitudeMslFt,
     releaseTasKt: pullUp.release.tasKt,
@@ -420,6 +425,7 @@ function evaluateSemEndRangeAtAngle(angleDeg, ctx) {
     semTurnG: ctx.input.semTurnG,
     semTurnDeg: ctx.input.semTurnDeg,
     semMinAltitudeAglFt: ctx.input.semMinAltitudeAglFt,
+    targetLevelOffAltitudeMslFt,
     rollInRollRateDegSec: ctx.input.rollInRollRateDegSec,
     rollOutRollRateDegSec: ctx.input.rollOutRollRateDegSec,
     gOnsetRateGSec: ctx.input.gOnsetRateGSec,
@@ -728,6 +734,10 @@ export function calculateLoftOrDtosDeliveryFull(rawInput) {
     fragmentHeightMarginPercent: input.fragmentHeightMarginPercent,
   }).cylinder;
 
+  const targetLevelOffAltitudeMslFt = input.deliveryMode === "DTOS"
+    ? Math.min(input.initialAltitudeMslFt, pupAltitudeMslFt)
+    : input.initialAltitudeMslFt;
+
   const egress = integrateLoftEgress({
     releaseAltitudeMslFt: pullUp.release.altitudeMslFt,
     releaseTasKt: pullUp.release.tasKt,
@@ -745,6 +755,7 @@ export function calculateLoftOrDtosDeliveryFull(rawInput) {
     semTurnG: input.semTurnG,
     semTurnDeg: input.semTurnDeg,
     semMinAltitudeAglFt: input.semMinAltitudeAglFt,
+    targetLevelOffAltitudeMslFt,
     rollInRollRateDegSec: input.rollInRollRateDegSec,
     rollOutRollRateDegSec: input.rollOutRollRateDegSec,
     gOnsetRateGSec: input.gOnsetRateGSec,
@@ -895,6 +906,9 @@ export function calculateLoftOrDtosDeliveryFull(rawInput) {
       nltReleaseMslFt: null,
       semEndMode: egress.semEndMode,
       semTurnType: egress.semTurnType,
+      semSliceBankDeg: egress.bankDeg,
+      semSliceBankMode: egress.sliceBankMode,
+      semLevelOffAltitudeMslFt: egress.semEnd.altitudeMslFt,
       csemTargetFpaDeg: egress.csemTargetFpaDeg,
       conceptSemEndTimeSec: egress.conceptSemEndTimeSec,
       semEndTargetRangeNm: egress.semEndTargetRangeNm,

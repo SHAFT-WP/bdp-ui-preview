@@ -787,7 +787,7 @@ export function renderBdp3dView(svg, path, options = {}) {
       for (const leg of legs) if (leg.points.length >= 2) pathLine(leg.points, { stroke: BDP_3D_VIEW_V0_1.phaseColors[leg.phase], 'stroke-width': 2.2, 'stroke-linejoin': 'round', 'data-3d-role': 'fleet-approach', 'data-leg': leg.phase, 'data-aircraft-number': item.number });
     }
     pathLine(other.samples, { stroke: color, 'stroke-width': 2.3, 'data-3d-role': 'fleet-path', 'data-aircraft-number': item.number });
-    if (other.bomb?.length >= 2) add(polyline(other.bomb.map(P), { stroke: color, 'stroke-width': 1.8, 'stroke-dasharray': '2 3', 'stroke-linecap': 'round', 'data-3d-role': 'fleet-bomb', 'data-aircraft-number': item.number }));
+    if (other.bomb?.length >= 2) add(polyline(other.bomb.map(P), { stroke: color, 'stroke-width': 1.8, 'stroke-dasharray': options.bombDashed ? '5 5' : '2 3', 'stroke-linecap': 'round', 'data-3d-role': 'fleet-bomb', 'data-aircraft-number': item.number }));
     const target = at(P(other.target));
     if (target) { add(svgNode('circle', { cx: target.x, cy: target.y, r: 4, fill: color, 'data-3d-role': 'fleet-target' })); add(text({x: target.x + 7, y: target.y - 7}, `TGT #${item.number}`, {fill: color})); }
   }
@@ -815,7 +815,7 @@ export function renderBdp3dView(svg, path, options = {}) {
 
   // Bomb trajectory (0.1.7): Release to Impact, the Dive Profile's colour; at t between them the bomb on it (time layer).
   const bomb = path.bomb ?? [];
-  if (bomb.length >= 2) add(polyline(bomb.map(P), { stroke: C.bomb, "stroke-width": 2.4, "stroke-linejoin": "round", "stroke-linecap": "round", "data-3d-role": "path-bomb" }));
+  if (bomb.length >= 2) add(polyline(bomb.map(P), { stroke: C.bomb, "stroke-width": 2.4, ...(options.bombDashed ? { "stroke-dasharray": "5 5" } : {}), "stroke-linejoin": "round", "stroke-linecap": "round", "data-3d-role": "path-bomb" }));
   // Over the paths: the bomb and the aircraft at t (0.1.8 time layer).
   const timeTop = add(svgNode("g", { "data-3d-layer": "time" }));
   // 0.1.16 (Play speed): the external view paints the aircraft meshes on one canvas (in a foreignObject, so it scales
@@ -840,7 +840,7 @@ export function renderBdp3dView(svg, path, options = {}) {
     { label: "Tracking", color: BDP_3D_VIEW_V0_1.phaseColors.tracking },
     ...(path.samples.some((s) => s.phase === "sem") ? [{ label: "SEM", color: BDP_3D_VIEW_V0_1.phaseColors.sem }] : []),
     ...(path.samples.some((s) => s.phase === "rejoin") ? [{ label: "SEM & Rejoin", color: BDP_3D_VIEW_V0_1.phaseColors.rejoin }] : []),
-    ...(bomb.length >= 2 ? [{ label: "Bomb trajectory", color: C.bomb }] : []),
+    ...(bomb.length >= 2 ? [{ label: "Bomb trajectory", color: C.bomb, ...(options.bombDashed ? { dashed: true } : {}) }] : []),
     ...(path.aim ? [{ label: "FPM line", color: C.flightPath, dashed: true }] : []),
     ...(fragment ? [{ label: "Fragment envelope (max)", color: C.target, dashed: true }] : []),
   ];

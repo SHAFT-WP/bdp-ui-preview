@@ -53,7 +53,7 @@ export function defaultConditionInput(overrides = {}) {
     semTurnDirection: "LEFT",
     semTurnDeg: 180,
     semTurnG: 4,
-    semTurnBankDeg: 120,
+    semTurnBankDeg: "",
     semTurnSpeedKcas: null,
     csemTargetFpaDeg: 30,
     recoveryG: 4,
@@ -82,7 +82,7 @@ export function applyDeliveryModeSwitch(cond, nextMode) {
       next.rollInAltitudeMslFt = 15000;
       next.releaseAltitudeMslFt = 6800;
     }
-    if (next.semTurnBankDeg > 90 && next.semTurnType === "SLICE") next.semTurnBankDeg = 120;
+    if (next.semTurnType === "SLICE" && !(Number(next.semTurnBankDeg) >= 60)) next.semTurnBankDeg = 120;
     next.loftDistanceNm = null;
   } else if (nextMode === "LOFT") {
     next.angleOffDeg = 0;
@@ -94,6 +94,7 @@ export function applyDeliveryModeSwitch(cond, nextMode) {
     next.loftHoldTimeSec = 0;
     next.semEnd = next.semEnd ?? "LEVEL";
     next.semTurnType = "SLICE";
+    next.semTurnBankDeg = "";
   } else if (nextMode === "DTOS") {
     if (!(next.diveAngleDeg > 0)) next.diveAngleDeg = 20;
     if (next.angleOffDeg === 0) next.angleOffDeg = 90;
@@ -110,6 +111,7 @@ export function applyDeliveryModeSwitch(cond, nextMode) {
     next.loftHoldTimeSec = 0;
     next.semEnd = next.semEnd ?? "LEVEL";
     next.semTurnType = "SLICE";
+    next.semTurnBankDeg = "";
   }
   return next;
 }
@@ -122,6 +124,9 @@ export function buildBdpRequestFromCondition(cond) {
   const entryAlt = cond.rollInAltitudeLinked ? cond.initialAltitudeMslFt : cond.rollInAltitudeMslFt;
 
   if (mode === "LOFT" || mode === "DTOS") {
+    const manualBank = cond.semTurnBankDeg !== "" && cond.semTurnBankDeg !== null && cond.semTurnBankDeg !== undefined
+      ? Number(cond.semTurnBankDeg)
+      : null;
     const req = {
       deliveryMode: mode,
       weaponId: cond.weaponId,
@@ -155,7 +160,7 @@ export function buildBdpRequestFromCondition(cond) {
       semTurnDirection: cond.semTurnDirection || "LEFT",
       semTurnDeg: Number(cond.semTurnDeg ?? 180),
       semTurnG: Number(cond.semTurnG) || 4,
-      semTurnBankDeg: Math.max(60, Math.min(150, Number(cond.semTurnBankDeg) || 120)),
+      ...(Number.isFinite(manualBank) && manualBank >= 60 && manualBank <= 150 ? { semTurnBankDeg: manualBank } : {}),
     };
     if (mode === "DTOS") {
       req.diveAngleDeg = Number(cond.diveAngleDeg) || 20;
@@ -430,7 +435,15 @@ export function buildResultRowsForCondition(entry) {
       { label: `${prefix} Apex`, value: `${formatFt(p.aircraftApexAltitudeMslFt)} ft MSL`, summary: true },
       { label: "Min Target Range (S)", value: `${formatNm(p.minTargetRangeSlantNm)} NM`, summary: true },
       { label: "MINALT", value: `${formatFt(p.minAltMslFt)} ft MSL`, summary: false },
-      { label: "SEM Mode", value: p.semEndMode === "CLIMB" ? `CSEM (+${formatDeg(p.csemTargetFpaDeg)}°)` : `${p.semTurnType === "SLICE" ? "Slice" : "Level"} SEM`, summary: false },
+      {
+        label: "SEM Mode",
+        value: p.semEndMode === "CLIMB"
+          ? `CSEM (+${formatDeg(p.csemTargetFpaDeg)}°)`
+          : p.semTurnType === "SLICE"
+            ? `Slice SEM (${formatDeg(p.semSliceBankDeg)}° bank · ${formatFt(p.semLevelOffAltitudeMslFt)} ft)`
+            : "Level SEM",
+        summary: false,
+      },
     );
     if (p.rollInRangeNm != null) {
       rows.push(

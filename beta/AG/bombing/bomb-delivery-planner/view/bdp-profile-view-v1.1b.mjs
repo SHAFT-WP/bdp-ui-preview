@@ -132,7 +132,7 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
   const metrics = buildProfileBottomMetricsV1_1b(result);
 
   if (mode === "DIVE") {
-    const out = renderBdpProfileView(svg, result, { layout: "OFFSET", semDetail: true, ...options });
+    const out = renderBdpProfileView(svg, result, { layout: "OFFSET", semDetail: true, bombDashed: true, ...options });
     return { ...out, metrics };
   }
 
@@ -241,9 +241,9 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
     });
   }
 
-  // Bomb trajectory
+  // Bomb trajectory (dashed per owner 2026-12-30)
   drawPath(root, bombPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) })), {
-    stroke: C.bomb, "stroke-width": 2.6, "stroke-linecap": "round",
+    stroke: C.bomb, "stroke-width": 2.6, "stroke-dasharray": "6 5", "stroke-linecap": "round",
   });
 
   // Target marker
@@ -299,7 +299,7 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
   const legend = [
     ...(mode === "DTOS" ? [{ label: "Dive Tracking", color: "#0284c7" }] : []),
     { label: mode === "LEVEL" ? "Level Path" : "Pull-up / Delivery", color: accent },
-    { label: "Bomb trajectory", color: C.bomb },
+    { label: "Bomb trajectory", color: C.bomb, dashed: true },
     ...(semPts.length >= 2 ? [{ label: "SEM egress", color: C.verticalTracking, dashed: true }] : []),
   ];
   const legendNotes = [

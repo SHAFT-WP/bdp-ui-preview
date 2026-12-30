@@ -258,15 +258,17 @@
 
 /* Keypoint jump buttons inside .time-dial matching Offset bdp-diagrams-panel */
 .design-keypoints {
-  display: inline-flex;
+  grid-column: 1 / -1;
+  flex: 1 0 100%;
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-left: 4px;
+  gap: 5px;
+  padding-top: 2px;
 }
 
 .design-keypoints .capture-button {
   min-height: 26px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   font-size: 11px;
 }

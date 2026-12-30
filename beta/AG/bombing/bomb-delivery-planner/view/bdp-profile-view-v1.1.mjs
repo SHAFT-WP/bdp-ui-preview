@@ -156,7 +156,7 @@ export function renderBdpProfileView(svg, result, options = {}) {
   const bombPath = (result.visualization.bombTrajectorySamples ?? []).map((sample, index) =>
     `${index ? "L" : "M"}${xs(downRangeFt + sample.downRangeNm * FT_PER_NM).toFixed(1)},${ys(sample.altitudeAglFt).toFixed(1)}`).join(" ");
   root.append(svgNode("path", {
-    d: bombPath, fill: "none", stroke: C.bomb, "stroke-width": 4, "stroke-linecap": "round", "stroke-linejoin": "round",
+    d: bombPath, fill: "none", stroke: C.bomb, "stroke-width": 4, ...(options.bombDashed ? { "stroke-dasharray": "6 5" } : {}), "stroke-linecap": "round", "stroke-linejoin": "round",
   }));
 
   // SEM, MINALT / SEM minimum lines and the fragment cylinder (0.2.4, Offset layout, display only).
@@ -397,7 +397,7 @@ export function renderBdpProfileView(svg, result, options = {}) {
     legend: offsetLayout ? [
       { label: `MAP · ${formatNm(pub.groundRangeNm)} NM`, color: C.los },
       { label: `Tracking Distance · ${formatNm(pub.downRangeTravelNm)} NM`, color: C.flightPath },
-      { label: `Bomb Range · ${formatNm(pub.bombRangeNm)} NM`, color: C.bomb },
+      { label: `Bomb Range · ${formatNm(pub.bombRangeNm)} NM`, color: C.bomb, ...(options.bombDashed ? { dashed: true } : {}) },
       ...(aimOff ? [{ label: `AOD · ${formatFt(local.aimOffDistanceFt)} ft`, color: C.impact }] : []),
       // With the SEM details the same height reads as Track to Release Height (handoff §8.2, no duplicate row).
       { label: `${fragment ? "Track to Release Height" : "Vertical Tracking Distance"} · ${formatFt(verticalTrackingFt)} ft`, color: C.verticalTracking },

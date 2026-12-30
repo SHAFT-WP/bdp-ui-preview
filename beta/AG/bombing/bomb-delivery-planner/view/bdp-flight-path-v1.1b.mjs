@@ -26,6 +26,7 @@ export const BDP_DESIGN_EVENTS = Object.freeze({
   BOMB_RELEASE: "BOMB_RELEASE",
   BOMB_IMPACT: "BOMB_IMPACT",
   SEM: "SEM",
+  LATEST: "LATEST",
 });
 
 export const BDP_DESIGN_EVENT_LABELS = Object.freeze({
@@ -33,6 +34,7 @@ export const BDP_DESIGN_EVENT_LABELS = Object.freeze({
   BOMB_RELEASE: "Bomb Release",
   BOMB_IMPACT: "Bomb Impact",
   SEM: "SEM",
+  LATEST: "Latest (Impact / SEM)",
 });
 
 export const BDP_FLIGHT_PATH_V1_1B = Object.freeze({
@@ -520,11 +522,15 @@ export function buildBdpFlightPathV1_1b(result, { rollDirection = "RIGHT" } = {}
   fullSamples.forEach((p) => { p.t += tShift; });
   bombSamples.forEach((b) => { b.t += tShift; });
 
+  const semTime = Math.max(tSemEnd + tShift, tRelease + tShift);
+  const impactTime = tBombImpact + tShift;
+  const latestTime = Math.max(semTime, impactTime);
   const events = {
     [BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3]: 0,
     [BDP_DESIGN_EVENTS.BOMB_RELEASE]: tRelease + tShift,
-    [BDP_DESIGN_EVENTS.BOMB_IMPACT]: tBombImpact + tShift,
-    [BDP_DESIGN_EVENTS.SEM]: Math.max(tSemEnd + tShift, tRelease + tShift),
+    [BDP_DESIGN_EVENTS.BOMB_IMPACT]: impactTime,
+    [BDP_DESIGN_EVENTS.SEM]: semTime,
+    [BDP_DESIGN_EVENTS.LATEST]: latestTime,
     rollIn: tRollIn + tShift,
     trackPoint: tTrackPoint + tShift,
     loftOrTossPoint: tLoftOrTossPoint === null ? null : tLoftOrTossPoint + tShift,
@@ -540,7 +546,7 @@ export function buildBdpFlightPathV1_1b(result, { rollDirection = "RIGHT" } = {}
     bombSamples,
     markers,
     events,
-    durationSec: Math.max(events.SEM, events.BOMB_IMPACT),
+    durationSec: latestTime,
     side,
   };
 }
@@ -560,9 +566,11 @@ export function bombStateAtV1_1b(path, t) {
 /**
  * Resolve [startSec, endSec] drawing/playback clip for one condition path.
  */
-export function resolveDesignWindow(path, startEvent = BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3, endEvent = BDP_DESIGN_EVENTS.SEM) {
+export function resolveDesignWindow(path, startEvent = BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3, endEvent = BDP_DESIGN_EVENTS.LATEST) {
   const t0 = path.events[startEvent] ?? 0;
-  let t1 = path.events[endEvent] ?? path.durationSec;
+  let t1 = endEvent === BDP_DESIGN_EVENTS.LATEST
+    ? Math.max(path.events.BOMB_IMPACT ?? 0, path.events.SEM ?? 0)
+    : (path.events[endEvent] ?? path.durationSec);
   if (!(t1 > t0)) t1 = Math.max(t0 + 0.5, path.durationSec);
   return { startSec: t0, endSec: t1, spanSec: t1 - t0 };
 }
@@ -591,7 +599,7 @@ function clipTimeSeries(samples, t0, t1, interp) {
 export function toOffset3dPathV1_1b(pathV11b, {
   result = null,
   startEvent = BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3,
-  endEvent = BDP_DESIGN_EVENTS.SEM,
+  endEvent = BDP_DESIGN_EVENTS.LATEST,
   timeOffsetSec = 0,
 } = {}) {
   const win = resolveDesignWindow(pathV11b, startEvent, endEvent);
@@ -682,6 +690,7 @@ export function toOffset3dPathV1_1b(pathV11b, {
       release: shift(relT),
       impact: impactT,
       sem: shift(pathV11b.events.SEM),
+      latest: shift(pathV11b.events.LATEST),
     },
   };
 }

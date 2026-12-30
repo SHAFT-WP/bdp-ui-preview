@@ -66,7 +66,7 @@ function illinois(f, a, b, fa, fb, tol = 1e-10) {
 // Net longitudinal accel (excluding gravity -g*sin(gamma)): aThrust - b * n^2.
 const thrustGrids = new Map();
 
-function getThrustAccelerationGrid({ fuelKg, aoaDeg }) {
+export function getThrustAccelerationGrid({ fuelKg, aoaDeg }) {
   const key = `${fuelKg}|${aoaDeg}`;
   let grid = thrustGrids.get(key);
   if (grid) return grid;

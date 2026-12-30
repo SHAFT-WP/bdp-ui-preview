@@ -280,8 +280,8 @@ function bdpFormMarkup(number) {
         </label>
         <label class="field" data-sem-slice="${number}">
           <span>Slice Bank (deg)</span>
-          <input type="text" inputmode="decimal" data-cond="${number}" data-field="semTurnBankDeg">
-          <span class="unit">60°–150°</span>
+          <input type="text" inputmode="decimal" data-cond="${number}" data-field="semTurnBankDeg" placeholder="Auto (→ Init Alt)">
+          <span class="unit">Blank: Auto → Init Alt · or 60°–150°</span>
         </label>
         <label class="field" data-sem-csem="${number}" hidden>
           <span>CSEM Target FPA (deg)</span>
