@@ -296,5 +296,16 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
     appendHorizontalDimension(root, { x1: xs(0), x2: tgtX, y: lane1Y, title: `Bomb Range ${formatNm(p.bombRangeNm)} NM`, color: C.bomb, titleSize: 11.5 });
   }
 
-  return { mode, metrics };
+  const legend = [
+    ...(mode === "DTOS" ? [{ label: "Dive Tracking", color: "#0284c7" }] : []),
+    { label: mode === "LEVEL" ? "Level Path" : "Pull-up / Delivery", color: accent },
+    { label: "Bomb trajectory", color: C.bomb },
+    ...(semPts.length >= 2 ? [{ label: "SEM egress", color: C.verticalTracking, dashed: true }] : []),
+  ];
+  const legendNotes = [
+    ...metrics.left.map((it) => `${it.label}: ${it.value}`),
+    ...metrics.right.map((it) => `${it.label}: ${it.value}`),
+  ];
+
+  return { mode, metrics, legend, legendNotes, legendColumns: 2 };
 }

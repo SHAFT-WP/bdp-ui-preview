@@ -1,0 +1,77 @@
+/* Offset content of the PC Wide entry (index.html). The workspace itself (header, panes, tabs, blocks, Focus view,
+   the PC sizes of the shared parts) is the bombing app shared FE's (shared/wide-workspace-v1.1.css, 2026-10-22,
+   body.bombing-wide); this file styles the Offset geometry inputs, the Offset Top View panel, the follower notes,
+   SEM & Rejoin and the BDP tab groups. Style the SVG boxes, never the tactical paths, labels, metrics or viewBox. */
+@import url("../shared/wide-workspace-v1.1.css");
+
+.offset-wide .wide-inputs .offset-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 10px; }
+.offset-wide .wide-inputs .offset-card.span2 { grid-column:1/-1; }
+.offset-wide .wide-inputs .step { display:none; }
+.offset-wide .wide-inputs .driver { flex-direction:column; align-items:flex-start; }
+.offset-wide .wide-inputs .offset-title { min-width:0; }
+.offset-wide .wide-inputs .offset-card { min-width:0; }
+.wide-center-panel[data-center-panel="topview"] { flex:1 0 100%; }
+.offset-wide .wide-map-section .flight-draft-note { flex:none; font-size:11px; }
+.offset-wide .flight-draft-section .ded-png-button { margin-left:auto; min-height:30px; padding:5px 10px; font-size:12px; }
+
+@media(max-width:760px) {
+  /* BDP tab (owner 2026-10-07, mobile): Target Elevation and Bomb on one row, #1 and followers. */
+  .offset-wide .wide-inputs .input-grid:has(> .field > [data-key="targetElevationMslFt"], > .field > [data-flight-readout="targetElevationMslFt"]) { grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr); }
+  .offset-wide .wide-inputs .input-grid:has(> .field > [data-key="targetElevationMslFt"], > .field > [data-flight-readout="targetElevationMslFt"]) > .field:has(> select) { grid-column:auto; }
+}
+/* The Offset UI roots at the PC UI scale of the workspace (wide-workspace-v1.1.css, owner 2026-10-05 / 2026-10-07). */
+@media(min-width:761px) {
+  .offset-wide .wide-center .flight-draft-note,
+  .offset-wide .sr-center > :is(.status-message,.sr-table-wrap,.sr-evaluation) {
+    zoom:0.75;
+  }
+}
+
+/* Speed and altitude on one row (owner 2026-10-12): the speed field keeps its half column, with a
+   narrower unit select ("kcas" / "Mach" still fit). */
+.offset-wide .wide-inputs .field.speed-field { grid-column:auto; }
+.offset-wide .wide-inputs .speed-field .compound { grid-template-columns:minmax(0,1fr) 92px; }
+.offset-wide .wide-inputs .speed-field .compound select { padding-inline:6px 2px; }
+
+/* SEM & Rejoin (2026-10-13): centre controls, maneuver table and evaluation, and the S&R input tab.
+   The drawing sets its own attributes; only its shell and svg box are styled here (CSS-SPEC §1). */
+.sr-center { display:flex; flex-direction:column; gap:10px; min-width:0; }
+/* The toolbar and time row are one Common .diagram-actions scroller (as the Top View): at phone width
+   their controls scroll inside it, never the page. */
+.sr-mode { display:inline-flex; gap:4px; }
+.sr-time-output { font-variant-numeric:tabular-nums; font-weight:800; min-width:150px; }
+.sr-shell { border:1px solid #dfe6ee; border-radius:12px; background:#fff; overflow:hidden; }
+.sr-shell > svg { display:block; width:100%; height:auto; background:#fff; }
+.sr-table-wrap { overflow:auto; border:1px solid var(--line); border-radius:10px; }
+.sr-table { width:100%; border-collapse:collapse; font-size:13px; }
+.sr-table th, .sr-table td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+.sr-table th { position:sticky; top:0; background:var(--bg); color:var(--muted); font-size:11px; letter-spacing:.04em; white-space:nowrap; }
+.sr-table tr.sr-group td { background:color-mix(in srgb,var(--aircraft-color) 14%,transparent); font-weight:800; }
+.sr-table tr.sr-row { cursor:pointer; }
+.sr-table tr.sr-row td:first-child { border-left:4px solid var(--aircraft-color); font-weight:900; }
+.sr-table tr.sr-row.selected td { background:color-mix(in srgb,#ffe066 40%,transparent); }
+.sr-table tr.sr-row.auto td { color:var(--muted); }
+.sr-table .sr-add { min-height:28px; padding:2px 4px; border:1px solid var(--line); border-radius:7px; background:var(--field); color:var(--text); }
+.sr-table .sr-delete { min-height:28px; padding:2px 8px; }
+.sr-muted { color:var(--muted); font-size:11px; font-weight:700; }
+.sr-aircraft-chip { display:inline-block; font-weight:900; padding:1px 8px; border-radius:6px; background:color-mix(in srgb,var(--aircraft-color) 30%,transparent); }
+.sr-empty { color:var(--muted); text-align:center; }
+.sr-evaluation { display:grid; gap:6px; font-size:13px; }
+.sr-evaluation .input-group-title { margin:0; }
+.sr-eval-line { padding:6px 8px; border-left:4px solid var(--aircraft-color); background:var(--panel); border-radius:6px; overflow-wrap:anywhere; }
+.sr-eval-slot { color:var(--muted); }
+.sr-fragment-warning { color:#ffb454; font-weight:700; }
+.sr-input-section .sr-row-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+.sr-input-section .sr-row-actions .sr-add { min-height:36px; border:1px solid var(--line); border-radius:9px; background:var(--field); color:var(--text); padding:4px 8px; }
+.sr-input-section .sr-subtitle { margin-top:12px; }
+.sr-facts { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:6px 0; font-size:13px; }
+.sr-facts dt { color:var(--muted); font-weight:800; }
+.sr-facts dd { margin:0; font-weight:800; }
+
+/* BMS DTE shortcuts (bms-mission-panel 0.1.2, owner 2026-11-22): Reload in the Reference Point tab, DED Save in each
+   DED head. Shown only where the panel is mounted (it sets body.bms-dte-ready). */
+.bms-shortcut-button { display:none; }
+body.bms-dte-ready .bms-shortcut-button { display:inline-flex; align-items:center; min-height:30px; padding:5px 10px; font-size:12px; }
+body.bms-dte-ready .reference-point-section .section-head #reference-ded-reload { margin-left:auto; }
+body.bms-dte-ready .ded-save-button { margin-left:6px; }
+.bms-shortcut-status { display:block; margin:4px 0 8px; font-size:12px; white-space:normal; }

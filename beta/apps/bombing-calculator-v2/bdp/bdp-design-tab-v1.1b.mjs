@@ -3,25 +3,34 @@ import {
   designLoftOrDtosProfile,
 } from "../../../AG/bombing/bomb-delivery-planner/bomb-delivery-planner-v1.1.mjs";
 import {
-  BDP_DESIGN_3D_V1_1B,
-  computeDesignPlaybackState,
-  CONDITION_COLORS,
-  renderBdpDesign3dView,
-} from "../../../AG/bombing/bomb-delivery-planner/view/bdp-design-3d-view-v1.1b.mjs";
+  BDP_3D_VIEW_V0_1,
+  bdp3dGestureInit,
+  bdp3dGestureStep,
+  renderBdp3dView,
+  zoomAbout,
+} from "../../../AG/bombing/bomb-delivery-planner/view/bdp-3d-view-v1.1.mjs?v=1.1";
+import { flightStateAt } from "../../../AG/bombing/bomb-delivery-planner/view/bdp-flight-path-v1.1.mjs?v=1.1";
 import {
   BDP_DESIGN_EVENT_LABELS,
   BDP_DESIGN_EVENTS,
   buildBdpFlightPathV1_1b,
+  toOffset3dPathV1_1b,
 } from "../../../AG/bombing/bomb-delivery-planner/view/bdp-flight-path-v1.1b.mjs";
 import { renderBdpProfileViewV1_1b } from "../../../AG/bombing/bomb-delivery-planner/view/bdp-profile-view-v1.1b.mjs";
+import { installSvgLegend } from "../../../common/diagram/svg-legend-v1.1.mjs?v=1.1";
 import { formatDeg, formatFt, formatNm, formatSec } from "../../../common/ui/display-precision-v1.1.mjs?v=1.1";
+import { AIRCRAFT_COLORS } from "../shared/flight-ui-v1.1.mjs?v=1.1";
 import { buildComparisonTableModel, CONDITION_NUMBERS } from "./bdp-condition-adapter-v1.1b.mjs";
 
-// BDP Beta (v1.1.b) Design Tab (owner 2026-12-29):
-// 1) BDP 3D View (Slant / Top / Side, #1-#4 overlap, Start/End point selection, Simultaneous/Sequential Play)
-// 2) Designer Angle Recommendation Panel (Option B: Max Range / Min Exposure + Apply to Condition #n)
-// 3) 2D Profile Variables Comparison Table (#1-#4 highlight toggles, conditional Mode col, mobile sticky through #)
-// 4) 2D Profiles (#1-#4) with bottom summary metrics box
+// BDP Beta (v1.1.b) Design Tab — built directly on Offset FE's real bdp-3d-view-v1.1,
+// bdp3dGestureStep, installSvgLegend, .bdp-flight-layout, .time-dial, and .input-panel styling.
+//
+// 1) BDP 3D View: real F-16 3D shaded mesh, bomb outline, 1 s bank lines, fragment dome, double-click focus,
+//    0.5 s hold-pan, pinch/wheel zoom, Aircraft size, Bank line, Offset legend box + Design presets
+//    (Slant / Top / Side, #1-#4 Overlap, Start/End point clip, Simultaneous / Sequential Play).
+// 2) 2D Profile Variables Comparison Table (#1-#4 highlight toggles, conditional Mode col, mobile sticky through #).
+// 3) 2D Profiles (#1-#4) with Offset .diagram-legend-box under every drawing.
+// 4) Loft / DTOS Angle Designer (Option B: Max Range / Min Exposure + Apply to #n).
 
 const START_CHOICES = [
   BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3,
@@ -42,17 +51,34 @@ const EVENT_ORDER = {
   [BDP_DESIGN_EVENTS.SEM]: 3,
 };
 
+const CAMERA_PRESETS = Object.freeze({
+  SLANT: Object.freeze({ azimuthDeg: 60, elevationDeg: 15 }),
+  TOP: Object.freeze({ azimuthDeg: 180, elevationDeg: 89 }),
+  SIDE: Object.freeze({ azimuthDeg: 90, elevationDeg: 1 }),
+});
+
 function esc(text) {
   return String(text ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
 }
 
 export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
+  const { width: w3, height: h3 } = BDP_3D_VIEW_V0_1.canvas;
+  const aircraftScales = BDP_3D_VIEW_V0_1.aircraftScaleOptions
+    .map((v) => `<option value="${v}">${v}×</option>`)
+    .join("");
+
   const state = {
     active: false,
     viewMode: "SLANT",
-    orbit: { ...BDP_DESIGN_3D_V1_1B.defaultOrbit },
+    orbit: { ...CAMERA_PRESETS.SLANT },
     zoom: 1,
     pan: { x: 0, y: 0 },
+    focus: null,
+    aircraftScale: null,
+    bankLineScale: 0.25,
+    gesture: bdp3dGestureInit(),
+    holdTimer: null,
+    lastRendered3d: null,
     overlapSelected: new Set([1, 2, 3, 4]),
     tableSelected: new Set([1, 2, 3, 4]),
     startEvent: BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3,
@@ -67,115 +93,139 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     // Designer recommendation state (Option B)
     designerCondition: 1,
     designerPriority: "MAX_RANGE",
-    designerTargetRangeNm: "",
     designerOutput: null,
     designerError: null,
   };
 
   host.innerHTML = `
     <div class="design-stack">
-      <section class="design-card" aria-label="BDP 3D View">
-        <div class="design-card-head">
-          <h3>BDP 3D View</h3>
-          <div class="design-pill-group" role="group" aria-label="3D Camera View">
-            <button type="button" class="design-btn active" data-3d-view="SLANT">Slant</button>
-            <button type="button" class="design-btn" data-3d-view="TOP">Top</button>
-            <button type="button" class="design-btn" data-3d-view="SIDE">Side</button>
-            <button type="button" class="design-btn" data-3d-zoom="out" aria-label="Zoom out">−</button>
-            <button type="button" class="design-btn" data-3d-zoom="in" aria-label="Zoom in">+</button>
-            <button type="button" class="design-btn" data-3d-reset>Reset</button>
-          </div>
-        </div>
-
-        <div class="design-toolbar">
-          <div class="design-pill-group" role="group" aria-label="Overlap conditions">
-            <span class="design-label">Overlap</span>
-            ${CONDITION_NUMBERS.map((n) => `<button type="button" class="design-cond-btn active" style="--cond-color:${CONDITION_COLORS[n]}" data-3d-cond="${n}" aria-pressed="true">#${n}</button>`).join("")}
-          </div>
-          <div class="design-pill-group">
-            <span class="design-label">Start</span>
-            <select class="design-select" data-3d-start aria-label="Drawing start point">
-              ${START_CHOICES.map((ev) => `<option value="${ev}">${BDP_DESIGN_EVENT_LABELS[ev]}</option>`).join("")}
-            </select>
-            <span class="design-label">End</span>
-            <select class="design-select" data-3d-end aria-label="Drawing end point">
-              ${END_CHOICES.map((ev) => `<option value="${ev}"${ev === BDP_DESIGN_EVENTS.SEM ? " selected" : ""}>${BDP_DESIGN_EVENT_LABELS[ev]}</option>`).join("")}
-            </select>
-          </div>
-          <div class="design-pill-group" role="group" aria-label="Play mode">
-            <span class="design-label">Play Mode</span>
-            <button type="button" class="design-btn active" data-play-mode="SIMULTANEOUS">Simultaneous</button>
-            <button type="button" class="design-btn" data-play-mode="SEQUENTIAL">Sequential</button>
-          </div>
-        </div>
-
-        <div class="design-3d-shell" data-3d-shell>
-          <svg data-3d-svg viewBox="0 0 920 520" role="img" aria-label="BDP Design 3D View"></svg>
-        </div>
-
-        <div class="design-play-bar">
-          <button type="button" class="design-btn" data-play-toggle>Play</button>
-          <button type="button" class="design-btn" data-play-speed>1×</button>
-          <input type="range" min="0" max="10" step="0.05" value="0" data-play-slider aria-label="3D playback time">
-          <button type="button" class="design-btn" data-play-off title="Return to static full view">Static</button>
-          <span class="design-time-readout" data-play-readout>Static</span>
-        </div>
-      </section>
-
-      <section class="design-card" aria-label="2D Profile Variables Comparison Table">
-        <div class="design-card-head">
-          <h3>2D Profile Variables</h3>
-          <div class="design-pill-group" role="group" aria-label="Highlight conditions in table">
-            <span class="design-label">Conditions</span>
-            ${CONDITION_NUMBERS.map((n) => `<button type="button" class="design-cond-btn active" style="--cond-color:${CONDITION_COLORS[n]}" data-table-cond="${n}" aria-pressed="true">#${n}</button>`).join("")}
-          </div>
-        </div>
-        <div class="compare-table-scroll" data-compare-table-host></div>
-      </section>
-
-      <section class="design-card" aria-label="2D Profiles">
-        <div class="design-card-head">
-          <h3>2D Profiles</h3>
-          <span class="design-label" data-profiles-hint>Highlighted conditions</span>
-        </div>
-        <div class="design-profiles-grid" data-profiles-host></div>
-      </section>
-
-      <details class="design-card" open>
-        <summary class="design-card-head" style="cursor:pointer;list-style:none">
-          <h3>Loft / DTOS Angle Designer (Max Range · Min Exposure)</h3>
-          <span class="design-label">Auto-sweep 1°–45°</span>
+      <details class="input-panel bdp-diagram" open data-design-panel="3d">
+        <summary>
+          BDP 3D Profile
+          <span class="bdp-view-tools design-summary-tools">
+            <button class="capture-button view-toggle" type="button" data-3d-view="SLANT" aria-pressed="true">Slant</button>
+            <button class="capture-button view-toggle" type="button" data-3d-view="TOP" aria-pressed="false">Top</button>
+            <button class="capture-button view-toggle" type="button" data-3d-view="SIDE" aria-pressed="false">Side</button>
+            <button class="capture-button" type="button" data-3d-reset title="Back to default view (camera, zoom, pan, focus)">Reset View</button>
+            <button class="capture-button" type="button" data-3d-zoom="out" aria-label="Zoom out">−</button>
+            <button class="capture-button diagram-scale-output" type="button" data-3d-zoom="reset" aria-label="Zoom 100%">100%</button>
+            <button class="capture-button" type="button" data-3d-zoom="in" aria-label="Zoom in">+</button>
+          </span>
         </summary>
-        <div class="designer-rec-bar">
-          <span class="design-label">Condition</span>
-          <select class="design-select" data-designer-cond aria-label="Target condition for recommendation">
-            ${CONDITION_NUMBERS.map((n) => `<option value="${n}">Condition #${n}</option>`).join("")}
-          </select>
-          <div class="design-pill-group" role="group" aria-label="Designer priority">
-            <button type="button" class="design-btn active" data-designer-priority="MAX_RANGE">Max Range</button>
-            <button type="button" class="design-btn" data-designer-priority="MIN_EXPOSURE">Min Exposure</button>
+
+        <div class="bdp-flight-layout" style="--bdp-aspect:${w3}/${h3}">
+          <div class="diagram-actions bdp-flight-menus">
+            <div class="diagram-action-row">
+              <span class="diagram-control-label">Overlap</span>
+              ${CONDITION_NUMBERS.map((n) => `<button class="capture-button view-toggle design-cond-pill" type="button" style="--aircraft-color:${AIRCRAFT_COLORS[n]}" data-3d-cond="${n}" aria-pressed="true">#${n}</button>`).join("")}
+              <label class="diagram-control-label" style="display:inline-flex;align-items:center;gap:4px">Start
+                <select class="design-inline-select" data-3d-start aria-label="Drawing start point">
+                  ${START_CHOICES.map((ev) => `<option value="${ev}">${BDP_DESIGN_EVENT_LABELS[ev]}</option>`).join("")}
+                </select>
+              </label>
+              <label class="diagram-control-label" style="display:inline-flex;align-items:center;gap:4px">End
+                <select class="design-inline-select" data-3d-end aria-label="Drawing end point">
+                  ${END_CHOICES.map((ev) => `<option value="${ev}"${ev === BDP_DESIGN_EVENTS.SEM ? " selected" : ""}>${BDP_DESIGN_EVENT_LABELS[ev]}</option>`).join("")}
+                </select>
+              </label>
+              <span class="diagram-control-label">Play</span>
+              <button class="capture-button view-toggle" type="button" data-play-mode="SIMULTANEOUS" aria-pressed="true">Simultaneous</button>
+              <button class="capture-button view-toggle" type="button" data-play-mode="SEQUENTIAL" aria-pressed="false">Sequential</button>
+            </div>
+            <div class="diagram-action-row">
+              <label class="diagram-control-label" style="display:inline-flex;align-items:center;gap:5px">Aircraft
+                <select class="design-inline-select" data-3d-aircraft-scale aria-label="Aircraft size (times actual)">
+                  <option value="auto" selected>Auto</option>${aircraftScales}
+                </select>
+              </label>
+              <label class="diagram-control-label" style="display:inline-flex;align-items:center;gap:5px">Bank line
+                <select class="design-inline-select" data-3d-bank-line aria-label="Bank line length">
+                  <option value="1">1×</option>
+                  <option value="0.5">0.5×</option>
+                  <option value="0.25" selected>0.25×</option>
+                  <option value="0.2">0.2×</option>
+                  <option value="0">Off</option>
+                </select>
+              </label>
+              <span class="diagram-control-label" data-3d-focus-hint>Drag: turn · Hold 0.5 s, then drag: pan · Pinch / wheel: zoom · Double-click: centre on it</span>
+            </div>
           </div>
-          <label class="design-pill-group" data-designer-target-wrap hidden>
-            <span class="design-label">Target Min Range (S)</span>
-            <input type="text" inputmode="decimal" class="design-select" style="width:68px" placeholder="95% auto" data-designer-target>
-            <span class="design-label">NM</span>
-          </label>
-          <button type="button" class="design-btn active" data-designer-run>Calculate</button>
-          <button type="button" class="design-btn" data-designer-apply hidden>Apply Angle</button>
+
+          <div class="bdp-diagram-canvas bdp-flight-canvas">
+            <svg class="bdp-3d-svg" data-3d-svg viewBox="0 0 ${w3} ${h3}" role="img" aria-label="BDP Design 3D Profile" style="touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none"></svg>
+          </div>
+
+          <div class="bdp-flight-time">
+            <div class="diagram-action-row time-dial" role="group" aria-label="3D playback time">
+              <span class="diagram-control-label">Time</span>
+              <button class="capture-button time-dial-play" type="button" data-play-toggle aria-pressed="false">Play</button>
+              <button class="capture-button time-dial-speed" type="button" data-play-speed title="Play speed: 1× / 2×">1×</button>
+              <input class="time-dial-range" type="range" min="0" max="10" step="0.05" value="0" data-play-slider aria-label="3D playback time">
+              <button class="capture-button diagram-scale-output time-dial-output" type="button" data-play-output aria-pressed="false" title="Press to reset to static">Off</button>
+              <span class="design-keypoints" data-3d-keypoints></span>
+            </div>
+          </div>
         </div>
-        <div data-designer-body></div>
+
+        <svg class="diagram-legend-box" data-3d-legend role="img" aria-label="BDP 3D Profile legend" hidden></svg>
+      </details>
+
+      <details class="input-panel" open data-design-panel="table">
+        <summary>
+          2D Profile Variables
+          <span class="design-summary-tools">
+            <span class="diagram-control-label">Conditions</span>
+            ${CONDITION_NUMBERS.map((n) => `<button class="capture-button view-toggle design-cond-pill" type="button" style="--aircraft-color:${AIRCRAFT_COLORS[n]}" data-table-cond="${n}" aria-pressed="true">#${n}</button>`).join("")}
+          </span>
+        </summary>
+        <div class="input-panel-body">
+          <div class="compare-table-scroll" data-compare-table-host></div>
+        </div>
+      </details>
+
+      <details class="input-panel" open data-design-panel="profiles">
+        <summary>2D Profiles (#1–#4)</summary>
+        <div class="input-panel-body">
+          <div class="design-profiles-grid" data-profiles-host></div>
+        </div>
+      </details>
+
+      <details class="input-panel" open data-design-panel="designer">
+        <summary>Loft / DTOS Angle Designer (Max Range · Min Exposure)</summary>
+        <div class="input-panel-body">
+          <div class="diagram-action-row" style="margin-bottom:8px">
+            <label class="diagram-control-label" style="display:inline-flex;align-items:center;gap:5px">Condition
+              <select class="design-inline-select" data-designer-cond aria-label="Target condition">
+                ${CONDITION_NUMBERS.map((n) => `<option value="${n}">Condition #${n}</option>`).join("")}
+              </select>
+            </label>
+            <button class="capture-button view-toggle" type="button" data-designer-priority="MAX_RANGE" aria-pressed="true">Max Range</button>
+            <button class="capture-button view-toggle" type="button" data-designer-priority="MIN_EXPOSURE" aria-pressed="false">Min Exposure</button>
+            <label class="diagram-control-label" data-designer-target-wrap hidden style="display:inline-flex;align-items:center;gap:4px">Target Min Range (S)
+              <input type="text" inputmode="decimal" class="design-inline-select" style="width:68px" placeholder="95% auto" data-designer-target> NM
+            </label>
+            <button class="btn" type="button" data-designer-run>Calculate</button>
+            <button class="btn" type="button" data-designer-apply hidden>Apply Angle</button>
+          </div>
+          <div data-designer-body></div>
+        </div>
       </details>
     </div>
   `;
 
   const svg3d = host.querySelector("[data-3d-svg]");
-  const shell3d = host.querySelector("[data-3d-shell]");
+  const legend3d = host.querySelector("[data-3d-legend]");
+  const zoomOutLabel = host.querySelector('[data-3d-zoom="reset"]');
+  const focusHint = host.querySelector("[data-3d-focus-hint]");
   const startSel = host.querySelector("[data-3d-start]");
   const endSel = host.querySelector("[data-3d-end]");
+  const aircraftScaleSel = host.querySelector("[data-3d-aircraft-scale]");
+  const bankLineSel = host.querySelector("[data-3d-bank-line]");
   const playToggle = host.querySelector("[data-play-toggle]");
   const playSpeedBtn = host.querySelector("[data-play-speed]");
   const playSlider = host.querySelector("[data-play-slider]");
-  const playReadout = host.querySelector("[data-play-readout]");
+  const playOutput = host.querySelector("[data-play-output]");
+  const keypointsHost = host.querySelector("[data-3d-keypoints]");
   const tableHost = host.querySelector("[data-compare-table-host]");
   const profilesHost = host.querySelector("[data-profiles-host]");
   const designerCondSel = host.querySelector("[data-designer-cond]");
@@ -184,56 +234,161 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
   const designerApplyBtn = host.querySelector("[data-designer-apply]");
   const designerBody = host.querySelector("[data-designer-body]");
 
-  function activeNumbers(set) {
-    const appState = getState();
-    const count = appState.count;
-    return CONDITION_NUMBERS.filter((n) => n <= count && set.has(n));
+  let legend3dHandle = null;
+  const profileLegends = new WeakMap();
+
+  function setLegend(box, items, notes = [], columns = 0) {
+    if (!box) return;
+    const key = JSON.stringify([items ?? [], notes ?? [], columns ?? 0]);
+    if (box.dataset.legendKey === key) return;
+    if (box === legend3d) {
+      legend3dHandle?.destroy();
+      legend3dHandle = null;
+    } else {
+      profileLegends.get(box)?.destroy();
+      profileLegends.delete(box);
+    }
+    box.dataset.legendKey = key;
+    box.toggleAttribute("hidden", !items?.length);
+    if (items?.length) {
+      const handle = installSvgLegend(box, items, notes ?? [], { columns });
+      if (box === legend3d) legend3dHandle = handle;
+      else profileLegends.set(box, handle);
+    }
   }
 
-  function build3dEntries() {
+  function activeNumbers(set) {
+    const appState = getState();
+    return CONDITION_NUMBERS.filter((n) => n <= appState.count && set.has(n));
+  }
+
+  function build3dSceneData() {
     const appState = getState();
     const nums = activeNumbers(state.overlapSelected);
-    const out = [];
+    const items = [];
+    let cursor = 0;
+    let maxSpan = 0;
     for (const n of nums) {
       const cond = appState.conditions[n];
       if (!cond?.solved?.ok) continue;
       try {
-        const path = buildBdpFlightPathV1_1b(cond.solved.result, { rollDirection: cond.input.rollDirection ?? "RIGHT" });
+        const rawPath = buildBdpFlightPathV1_1b(cond.solved.result, { rollDirection: cond.input.rollDirection ?? "RIGHT" });
+        const timeOffset = state.playMode === "SEQUENTIAL" ? cursor : 0;
+        const offsetPath = toOffset3dPathV1_1b(rawPath, {
+          result: cond.solved.result,
+          startEvent: state.startEvent,
+          endEvent: state.endEvent,
+          timeOffsetSec: timeOffset,
+        });
+        if (state.playMode === "SEQUENTIAL") cursor += offsetPath.window.spanSec;
+        else maxSpan = Math.max(maxSpan, offsetPath.window.spanSec);
+
         const modeLabel = DELIVERY_MODE_LABELS[cond.input.deliveryMode] ?? cond.input.deliveryMode;
-        out.push({
+        items.push({
           number: n,
-          color: CONDITION_COLORS[n],
-          deliveryMode: cond.input.deliveryMode,
-          label: `#${n} ${modeLabel}`,
-          path,
+          modeLabel,
+          path: offsetPath,
+          at: (tt) => {
+            if (tt === null || !Number.isFinite(tt)) return null;
+            if (state.playMode === "SEQUENTIAL" && tt < offsetPath.startT - 1e-6) return null;
+            return flightStateAt(offsetPath, Math.min(offsetPath.endT, Math.max(offsetPath.startT, tt)));
+          },
         });
       } catch {
-        // Skip unrenderable condition
+        // Skip invalid path
       }
     }
-    return out;
+    const totalDurationSec = Math.max(0.5, state.playMode === "SEQUENTIAL" ? cursor : maxSpan);
+    return { items, totalDurationSec };
+  }
+
+  function renderKeypoints(sceneData) {
+    const first = sceneData.items[0];
+    if (!first) {
+      keypointsHost.replaceChildren();
+      return;
+    }
+    const ev = first.path.events;
+    const pts = [
+      ["Start", ev.start],
+      ["Release", ev.release],
+      ["Impact", ev.impact],
+      ["SEM", ev.sem],
+    ].filter(([, t]) => Number.isFinite(t) && t >= 0 && t <= sceneData.totalDurationSec + 0.05);
+
+    const key = pts.map(([l, t]) => `${l}:${t.toFixed(2)}`).join("|");
+    if (keypointsHost.dataset.kpKey === key) return;
+    keypointsHost.dataset.kpKey = key;
+    keypointsHost.innerHTML = pts
+      .map(([label, t]) => `<button class="capture-button" type="button" data-kp-time="${Math.min(sceneData.totalDurationSec, Math.max(0, t)).toFixed(2)}">${label}</button>`)
+      .join("");
   }
 
   function render3dOnly() {
-    const entries = build3dEntries();
-    const { playback } = renderBdpDesign3dView(svg3d, entries, {
-      viewMode: state.viewMode,
+    const sceneData = build3dSceneData();
+    state.totalDurationSec = sceneData.totalDurationSec;
+    playSlider.max = String(sceneData.totalDurationSec.toFixed(2));
+    renderKeypoints(sceneData);
+
+    if (!sceneData.items.length) {
+      svg3d.replaceChildren();
+      setLegend(legend3d, [], []);
+      playOutput.textContent = "Off";
+      playOutput.setAttribute("aria-pressed", "false");
+      return;
+    }
+
+    const ref = sceneData.items[0];
+    const fleet = sceneData.items.map(({ number, path, at }) => ({ number, path, at }));
+    const panHint = state.gesture.mode === "panReady" || state.gesture.mode === "pan";
+
+    const rendered = renderBdp3dView(svg3d, ref.path, {
       orbit: state.orbit,
       zoom: state.zoom,
       pan: state.pan,
-      startEvent: state.startEvent,
-      endEvent: state.endEvent,
-      playMode: state.playMode,
-      clockSec: state.clockSec,
+      focus: state.focus,
+      panHint,
+      aircraftScale: state.aircraftScale,
+      bankLineScale: state.bankLineScale,
+      timeSec: state.clockSec,
+      aircraft: { number: ref.number },
+      fleet,
+      title: "BDP 3D Profile",
     });
-    state.totalDurationSec = playback.totalDurationSec;
-    playSlider.max = String(playback.totalDurationSec.toFixed(2));
+    state.lastRendered3d = rendered;
+    zoomOutLabel.textContent = `${Math.round((rendered.zoom ?? state.zoom) * 100)}%`;
+
+    // Replace "Aircraft #n" legend labels with "Condition #n (Mode)" while keeping Offset legend grammar
+    const modeByNum = new Map(sceneData.items.map((it) => [it.number, it.modeLabel]));
+    const legendItems = (rendered.legend ?? []).map((item) => {
+      const m = /^Aircraft #(\d+)$/.exec(item.label);
+      if (m) {
+        const num = Number(m[1]);
+        return { ...item, label: `Condition #${num} (${modeByNum.get(num) ?? ""})` };
+      }
+      return item;
+    });
+    const notes = [
+      `Window: ${BDP_DESIGN_EVENT_LABELS[state.startEvent]} → ${BDP_DESIGN_EVENT_LABELS[state.endEvent]} · Play: ${state.playMode === "SEQUENTIAL" ? "Sequential" : "Simultaneous"}`,
+      ...(rendered.legendNotes ?? []),
+    ];
+    setLegend(legend3d, legendItems, notes, 0);
+
+    if (state.focus) {
+      focusHint.textContent = `Centred on ${state.focus.label} · Double-click empty space or Reset View to release`;
+    } else {
+      focusHint.textContent = "Drag: turn · Hold 0.5 s, then drag: pan · Pinch / wheel: zoom · Double-click: centre on it";
+    }
+
     if (state.clockSec === null) {
       playSlider.value = "0";
-      playReadout.textContent = "Static";
+      playOutput.textContent = "Off";
+      playOutput.setAttribute("aria-pressed", "false");
     } else {
-      playSlider.value = String(Math.min(playback.totalDurationSec, state.clockSec).toFixed(2));
-      playReadout.textContent = `${state.clockSec.toFixed(1)} / ${playback.totalDurationSec.toFixed(1)} s`;
+      const clamped = Math.min(sceneData.totalDurationSec, Math.max(0, state.clockSec));
+      playSlider.value = clamped.toFixed(2);
+      playOutput.textContent = `${clamped.toFixed(1)} s`;
+      playOutput.setAttribute("aria-pressed", "true");
     }
   }
 
@@ -244,7 +399,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
       state.rafId = null;
     }
     playToggle.textContent = "Play";
-    playToggle.classList.remove("active");
+    playToggle.setAttribute("aria-pressed", "false");
   }
 
   function stepPlay(nowMs) {
@@ -269,7 +424,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     state.playing = true;
     state.lastFrameMs = 0;
     playToggle.textContent = "Pause";
-    playToggle.classList.add("active");
+    playToggle.setAttribute("aria-pressed", "true");
     state.rafId = requestAnimationFrame(stepPlay);
   }
 
@@ -277,7 +432,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     const appState = getState();
     const nums = activeNumbers(state.tableSelected);
     if (!nums.length) {
-      tableHost.innerHTML = `<p style="padding:12px;margin:0;color:#64748b;font-size:12px">하이라이트된 조건(#1–#4)을 선택하세요.</p>`;
+      tableHost.innerHTML = `<p class="flight-draft-note" style="padding:10px">하이라이트된 조건(#1–#4)을 선택하세요.</p>`;
       return;
     }
     const model = buildComparisonTableModel(appState.conditions, nums);
@@ -289,7 +444,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     const thead = `<thead><tr>${model.columns.map((c) => `<th class="${stickyClass(c)}">${esc(c.label)}</th>`).join("")}</tr></thead>`;
     const tbody = `<tbody>${model.rows.map((row) => `<tr>${model.columns.map((c) => {
       const val = c.key === "number"
-        ? `<span class="cond-chip" style="background:${row.color}">${esc(row.cells[c.key])}</span>`
+        ? `<span class="cond-chip" style="--aircraft-color:${row.color}">${esc(row.cells[c.key])}</span>`
         : esc(row.cells[c.key]);
       return `<td class="${stickyClass(c)}">${val}</td>`;
     }).join("")}</tr>`).join("")}</tbody>`;
@@ -301,39 +456,49 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     const nums = activeNumbers(state.tableSelected);
     profilesHost.replaceChildren();
     if (!nums.length) {
-      profilesHost.innerHTML = `<p style="margin:0;color:#64748b;font-size:12px">표시할 조건을 선택하세요.</p>`;
+      profilesHost.innerHTML = `<p class="flight-draft-note">표시할 조건을 선택하세요.</p>`;
       return;
     }
     for (const n of nums) {
       const cond = appState.conditions[n];
+      const color = AIRCRAFT_COLORS[n];
       const card = document.createElement("div");
-      card.className = "profile-item-card";
+      card.className = "design-profile-item";
+      card.style.setProperty("--aircraft-color", color);
       const modeLabel = DELIVERY_MODE_LABELS[cond.input.deliveryMode] ?? cond.input.deliveryMode;
-      const head = document.createElement("div");
-      head.className = "profile-item-head";
-      head.innerHTML = `<span><span class="cond-chip" style="background:${CONDITION_COLORS[n]};margin-right:6px">#${n}</span>${esc(modeLabel)} Profile</span><span class="status ${cond.solved?.ok ? (cond.solved.status === "WARNING" ? "warn" : "ok") : "bad"}">${esc(cond.solved?.status ?? "INVALID")}</span>`;
-      card.append(head);
+      const statusClass = cond.solved?.ok ? (cond.solved.status === "WARNING" ? "warn" : "ok") : "bad";
+      card.innerHTML = `
+        <div class="design-profile-head">
+          <span><span class="cond-chip" style="--aircraft-color:${color};margin-right:6px">#${n}</span><strong>${esc(modeLabel)} Profile</strong></span>
+          <span class="status ${statusClass}">${esc(cond.solved?.status ?? "INVALID")}</span>
+        </div>
+      `;
 
       if (!cond.solved?.ok) {
         const err = document.createElement("p");
-        err.className = "bdp-warning-banner error";
+        err.className = "status-message invalid";
         err.textContent = cond.solved?.error ?? "Calculation invalid";
         card.append(err);
       } else {
+        const shell = document.createElement("div");
+        shell.className = "design-profile-canvas";
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         const rendered = renderBdpProfileViewV1_1b(svg, cond.solved.result, {
           aircraftNumber: n,
-          color: CONDITION_COLORS[n],
+          viewportWidth: window.innerWidth,
         });
-        card.append(svg);
+        shell.append(svg);
 
-        if (rendered?.metrics) {
-          const box = document.createElement("div");
-          box.className = "profile-metrics-box";
-          const colHtml = (items) => `<div class="profile-metrics-col">${items.map((it) => `<div class="profile-metric-row"><span>${esc(it.label)}</span><strong>${esc(it.value)}</strong></div>`).join("")}</div>`;
-          box.innerHTML = colHtml(rendered.metrics.left) + colHtml(rendered.metrics.right);
-          card.append(box);
-        }
+        // Offset-identical SVG legend box under every 2D Profile!
+        const legSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        legSvg.classList.add("diagram-legend-box");
+        legSvg.setAttribute("role", "img");
+        legSvg.setAttribute("aria-label", `Condition #${n} ${modeLabel} Profile legend`);
+        card.append(shell, legSvg);
+
+        const legItems = rendered?.legend ?? [];
+        const legNotes = rendered?.legendNotes ?? [];
+        setLegend(legSvg, legItems, legNotes, rendered?.legendColumns ?? 2);
       }
       profilesHost.append(card);
     }
@@ -387,13 +552,13 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
   function renderDesignerBody() {
     if (state.designerError) {
       designerApplyBtn.hidden = true;
-      designerBody.innerHTML = `<p class="bdp-warning-banner">${esc(state.designerError)}</p>`;
+      designerBody.innerHTML = `<p class="status-message warning">${esc(state.designerError)}</p>`;
       return;
     }
     const out = state.designerOutput;
     if (!out) {
       designerApplyBtn.hidden = true;
-      designerBody.innerHTML = `<p style="margin:0;color:#64748b;font-size:12px">Loft/DTOS 조건을 고른 뒤 <b>Calculate</b>를 누르면 1°–45° 스윕 후 최적 각도를 추천합니다.</p>`;
+      designerBody.innerHTML = `<p class="flight-draft-note">Loft/DTOS 조건을 고른 뒤 <b>Calculate</b>를 누르면 1°–45° 스윕 후 최적 각도를 추천합니다.</p>`;
       return;
     }
     const p = out.result.public;
@@ -413,11 +578,11 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
         <div class="designer-kpi"><span>Bomb Range / TOF</span><strong>${formatNm(p.bombRangeNm)} NM · ${formatSec(p.bombTofSec)} s</strong></div>
       </div>
       <div class="compare-table-scroll">
-        <table class="designer-sweep-table">
-          <thead><tr><th>${prefix} Angle</th><th>Min Target Range (S)</th><th>Bomb Range</th><th>${prefix} Distance</th><th>${prefix} Apex</th><th>Exposure</th></tr></thead>
+        <table class="compare-table designer-sweep-table">
+          <thead><tr><th style="text-align:left">${prefix} Angle</th><th>Min Target Range (S)</th><th>Bomb Range</th><th>${prefix} Distance</th><th>${prefix} Apex</th><th>Exposure</th></tr></thead>
           <tbody>
             ${sweepRows.map((pt) => `<tr class="${pt.angleDeg === Math.round(out.recommendedAngleDeg) ? "recommended" : ""}">
-              <td>${pt.angleDeg}°${pt.angleDeg === Math.round(out.recommendedAngleDeg) ? " ★" : ""}</td>
+              <td style="text-align:left">${pt.angleDeg}°${pt.angleDeg === Math.round(out.recommendedAngleDeg) ? " ★" : ""}</td>
               <td>${formatNm(pt.minTargetRangeSlantNm)} NM</td>
               <td>${formatNm(pt.bombRangeNm)} NM</td>
               <td>${formatNm(pt.loftDistanceNm)} NM</td>
@@ -435,16 +600,12 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     host.querySelectorAll("[data-3d-cond]").forEach((btn) => {
       const n = Number(btn.dataset["3dCond"]);
       btn.hidden = n > count;
-      const on = state.overlapSelected.has(n);
-      btn.classList.toggle("active", on);
-      btn.setAttribute("aria-pressed", String(on));
+      btn.setAttribute("aria-pressed", String(state.overlapSelected.has(n)));
     });
     host.querySelectorAll("[data-table-cond]").forEach((btn) => {
       const n = Number(btn.dataset.tableCond);
       btn.hidden = n > count;
-      const on = state.tableSelected.has(n);
-      btn.classList.toggle("active", on);
-      btn.setAttribute("aria-pressed", String(on));
+      btn.setAttribute("aria-pressed", String(state.tableSelected.has(n)));
     });
     [...designerCondSel.options].forEach((opt) => {
       opt.hidden = Number(opt.value) > count;
@@ -460,28 +621,130 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     renderDesignerBody();
   }
 
-  // ---- UI event wiring -----------------------------------------------------------------------------------------
+  // ---- Offset-identical 3D pointer gestures (bdp3dGestureStep + double-click focus + wheel zoomAbout) ----------
+  function canvasPoint(ev) {
+    const rect = svg3d.getBoundingClientRect();
+    return {
+      x: ev.clientX,
+      y: ev.clientY,
+      cx: ((ev.clientX - rect.left) / Math.max(1, rect.width)) * w3,
+      cy: ((ev.clientY - rect.top) / Math.max(1, rect.height)) * h3,
+    };
+  }
+
+  function clearHoldTimer() {
+    if (state.holdTimer !== null) {
+      clearTimeout(state.holdTimer);
+      state.holdTimer = null;
+    }
+  }
+
+  function applyGesture(event) {
+    const step = bdp3dGestureStep(state.gesture, event, { orbit: state.orbit, zoom: state.zoom, pan: state.pan });
+    state.gesture = step.gesture;
+    if (state.gesture.mode === "pan") state.focus = null;
+    state.orbit = step.view.orbit;
+    state.zoom = step.view.zoom;
+    state.pan = step.view.pan;
+    if (step.armTimer) {
+      clearHoldTimer();
+      const seq = state.gesture.seq;
+      state.holdTimer = setTimeout(() => {
+        state.holdTimer = null;
+        applyGesture({ type: "timer", seq, t: performance.now() });
+      }, BDP_3D_VIEW_V0_1.gesture.holdMs);
+    } else if (state.gesture.mode !== "pending") {
+      clearHoldTimer();
+    }
+    svg3d.style.cursor = state.gesture.mode === "pan" || state.gesture.mode === "panReady" ? "move" : "grab";
+    render3dOnly();
+  }
+
+  svg3d.addEventListener("pointerdown", (ev) => {
+    svg3d.setPointerCapture(ev.pointerId);
+    const p = canvasPoint(ev);
+    applyGesture({ type: "down", id: ev.pointerId, button: ev.button, shiftKey: ev.shiftKey, t: performance.now(), ...p });
+  });
+  svg3d.addEventListener("pointermove", (ev) => {
+    if (!state.gesture.pointers[ev.pointerId]) return;
+    const p = canvasPoint(ev);
+    applyGesture({ type: "move", id: ev.pointerId, t: performance.now(), ...p });
+  });
+  const endPointer = (ev) => {
+    if (!state.gesture.pointers[ev.pointerId]) return;
+    applyGesture({ type: "up", id: ev.pointerId, t: performance.now() });
+  };
+  svg3d.addEventListener("pointerup", endPointer);
+  svg3d.addEventListener("pointercancel", endPointer);
+  svg3d.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const p = canvasPoint(ev);
+    const factor = ev.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const next = zoomAbout({ zoom: state.zoom, pan: state.pan }, factor, p.cx, p.cy);
+    state.zoom = next.zoom;
+    state.pan = next.pan;
+    render3dOnly();
+  }, { passive: false });
+  svg3d.addEventListener("dblclick", (ev) => {
+    const p = canvasPoint(ev);
+    const picked = state.lastRendered3d?.pick?.(p.cx, p.cy, state.clockSec);
+    state.focus = picked ?? null;
+    if (!picked) state.pan = { x: 0, y: 0 };
+    render3dOnly();
+  });
+
+  // ---- Controls wiring -----------------------------------------------------------------------------------------
   host.querySelectorAll("[data-3d-view]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.viewMode = btn.dataset["3dView"];
-      host.querySelectorAll("[data-3d-view]").forEach((b) => b.classList.toggle("active", b === btn));
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const mode = btn.dataset["3dView"];
+      state.viewMode = mode;
+      state.orbit = { ...(CAMERA_PRESETS[mode] ?? CAMERA_PRESETS.SLANT) };
       state.pan = { x: 0, y: 0 };
+      state.focus = null;
+      host.querySelectorAll("[data-3d-view]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
       render3dOnly();
     });
   });
 
   host.querySelectorAll("[data-3d-zoom]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const factor = btn.dataset["3dZoom"] === "in" ? 1.25 : 1 / 1.25;
-      state.zoom = Math.max(0.5, Math.min(8, state.zoom * factor));
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const kind = btn.dataset["3dZoom"];
+      if (kind === "reset") {
+        state.zoom = 1;
+        state.pan = { x: 0, y: 0 };
+      } else {
+        const factor = kind === "in" ? 1.25 : 1 / 1.25;
+        const next = zoomAbout({ zoom: state.zoom, pan: state.pan }, factor, w3 / 2, h3 / 2);
+        state.zoom = next.zoom;
+        state.pan = next.pan;
+      }
       render3dOnly();
     });
   });
 
-  host.querySelector("[data-3d-reset]").addEventListener("click", () => {
-    state.orbit = { ...BDP_DESIGN_3D_V1_1B.defaultOrbit };
+  host.querySelector("[data-3d-reset]").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    state.viewMode = "SLANT";
+    state.orbit = { ...CAMERA_PRESETS.SLANT };
     state.zoom = 1;
     state.pan = { x: 0, y: 0 };
+    state.focus = null;
+    host.querySelectorAll("[data-3d-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset["3dView"] === "SLANT")));
+    render3dOnly();
+  });
+
+  aircraftScaleSel.addEventListener("change", () => {
+    state.aircraftScale = aircraftScaleSel.value === "auto" ? null : Number(aircraftScaleSel.value);
+    render3dOnly();
+  });
+
+  bankLineSel.addEventListener("change", () => {
+    state.bankLineScale = Number(bankLineSel.value);
     render3dOnly();
   });
 
@@ -496,7 +759,9 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
   });
 
   host.querySelectorAll("[data-table-cond]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
       const n = Number(btn.dataset.tableCond);
       if (state.tableSelected.has(n)) state.tableSelected.delete(n);
       else state.tableSelected.add(n);
@@ -539,7 +804,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
   host.querySelectorAll("[data-play-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.playMode = btn.dataset.playMode;
-      host.querySelectorAll("[data-play-mode]").forEach((b) => b.classList.toggle("active", b === btn));
+      host.querySelectorAll("[data-play-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
       stopPlay();
       state.clockSec = null;
       render3dOnly();
@@ -562,49 +827,25 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     render3dOnly();
   });
 
-  host.querySelector("[data-play-off]").addEventListener("click", () => {
+  playOutput.addEventListener("click", () => {
     stopPlay();
     state.clockSec = null;
     render3dOnly();
   });
 
-  // Pointer orbit (SLANT) / pan (TOP & SIDE or Shift+drag) & wheel zoom
-  let dragging = false;
-  let lastPt = null;
-  shell3d.addEventListener("pointerdown", (ev) => {
-    dragging = true;
-    lastPt = { x: ev.clientX, y: ev.clientY, shift: ev.shiftKey };
-    shell3d.setPointerCapture(ev.pointerId);
-  });
-  shell3d.addEventListener("pointermove", (ev) => {
-    if (!dragging || !lastPt) return;
-    const dx = ev.clientX - lastPt.x;
-    const dy = ev.clientY - lastPt.y;
-    lastPt = { x: ev.clientX, y: ev.clientY, shift: ev.shiftKey };
-    if (state.viewMode === "SLANT" && !ev.shiftKey) {
-      state.orbit = {
-        azimuthDeg: (state.orbit.azimuthDeg - dx * 0.45 + 360) % 360,
-        elevationDeg: Math.max(0, Math.min(90, state.orbit.elevationDeg + dy * 0.35)),
-      };
-    } else {
-      state.pan = { x: state.pan.x + dx, y: state.pan.y + dy };
-    }
+  keypointsHost.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-kp-time]");
+    if (!btn) return;
+    stopPlay();
+    state.clockSec = Number(btn.dataset.kpTime);
     render3dOnly();
   });
-  shell3d.addEventListener("pointerup", () => { dragging = false; lastPt = null; });
-  shell3d.addEventListener("pointercancel", () => { dragging = false; lastPt = null; });
-  shell3d.addEventListener("wheel", (ev) => {
-    ev.preventDefault();
-    const factor = ev.deltaY < 0 ? 1.12 : 1 / 1.12;
-    state.zoom = Math.max(0.5, Math.min(8, state.zoom * factor));
-    render3dOnly();
-  }, { passive: false });
 
   // Designer recommendation controls (Option B)
   host.querySelectorAll("[data-designer-priority]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.designerPriority = btn.dataset.designerPriority;
-      host.querySelectorAll("[data-designer-priority]").forEach((b) => b.classList.toggle("active", b === btn));
+      host.querySelectorAll("[data-designer-priority]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
       designerTargetWrap.hidden = state.designerPriority !== "MIN_EXPOSURE";
     });
   });
@@ -623,6 +864,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     deactivate() {
       state.active = false;
       stopPlay();
+      clearHoldTimer();
     },
     refresh,
     captureState() {
@@ -637,16 +879,19 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     },
     restoreState(saved) {
       if (!saved) return;
-      if (BDP_DESIGN_3D_V1_1B.views.includes(saved.viewMode)) state.viewMode = saved.viewMode;
+      if (CAMERA_PRESETS[saved.viewMode]) {
+        state.viewMode = saved.viewMode;
+        state.orbit = { ...CAMERA_PRESETS[saved.viewMode] };
+      }
       if (START_CHOICES.includes(saved.startEvent)) state.startEvent = saved.startEvent;
       if (END_CHOICES.includes(saved.endEvent)) state.endEvent = saved.endEvent;
-      if (BDP_DESIGN_3D_V1_1B.playModes.includes(saved.playMode)) state.playMode = saved.playMode;
+      if (saved.playMode === "SIMULTANEOUS" || saved.playMode === "SEQUENTIAL") state.playMode = saved.playMode;
       if (Array.isArray(saved.overlapSelected)) state.overlapSelected = new Set(saved.overlapSelected);
       if (Array.isArray(saved.tableSelected)) state.tableSelected = new Set(saved.tableSelected);
       startSel.value = state.startEvent;
       endSel.value = state.endEvent;
-      host.querySelectorAll("[data-3d-view]").forEach((b) => b.classList.toggle("active", b.dataset["3dView"] === state.viewMode));
-      host.querySelectorAll("[data-play-mode]").forEach((b) => b.classList.toggle("active", b.dataset.playMode === state.playMode));
+      host.querySelectorAll("[data-3d-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset["3dView"] === state.viewMode)));
+      host.querySelectorAll("[data-play-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.playMode === state.playMode)));
       refresh();
     },
   };

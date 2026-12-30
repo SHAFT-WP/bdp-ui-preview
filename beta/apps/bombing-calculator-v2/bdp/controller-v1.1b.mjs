@@ -91,12 +91,12 @@ function bdpFormMarkup(number) {
     </div>
     ${copyBar}
 
-    <div class="delivery-mode-switch" role="group" aria-label="Delivery Mode">
-      ${DELIVERY_MODES.map((m) => `<button type="button" class="delivery-mode-btn" data-cond="${number}" data-delivery-mode="${m}" aria-pressed="false">${DELIVERY_MODE_LABELS[m]}</button>`).join("")}
+    <div class="mode-switch delivery-mode-switch" role="group" aria-label="Delivery Mode">
+      ${DELIVERY_MODES.map((m) => `<button type="button" class="mode-button" data-cond="${number}" data-delivery-mode="${m}" aria-pressed="false">${DELIVERY_MODE_LABELS[m]}</button>`).join("")}
     </div>
 
-    <div class="bdp-group">
-      <h3>Target Elevation / Bomb Type</h3>
+    <details class="input-group-panel" open>
+      <summary class="input-group-title">Target Elevation / Bomb Type</summary>
       <div class="input-grid">
         <label class="field">
           <span>Target Elevation (ft MSL)</span>
@@ -109,10 +109,10 @@ function bdpFormMarkup(number) {
           <span class="unit">BDP weapon database</span>
         </label>
       </div>
-    </div>
+    </details>
 
-    <div class="bdp-group">
-      <h3>BDP Profile</h3>
+    <details class="input-group-panel" open>
+      <summary class="input-group-title">BDP Profile</summary>
       <div class="input-grid">
         <label class="field speed-field">
           <span>Initial Speed</span>
@@ -216,10 +216,10 @@ function bdpFormMarkup(number) {
           <span class="unit">Roll-in turn side (when Angle-Off &gt; 0°)</span>
         </label>
       </div>
-    </div>
+    </details>
 
-    <div class="bdp-group">
-      <h3>Roll-in &amp; Turn Onset</h3>
+    <details class="input-group-panel">
+      <summary class="input-group-title">Roll-in &amp; Turn Onset</summary>
       <div class="input-grid">
         <label class="field">
           <span>Roll-in Bank (deg)</span>
@@ -243,10 +243,10 @@ function bdpFormMarkup(number) {
           <input type="text" inputmode="decimal" data-cond="${number}" data-field="gOnsetRateGSec">
         </label>
       </div>
-    </div>
+    </details>
 
-    <div class="bdp-group" data-mode-show="DIVE LOFT DTOS">
-      <h3>SEM / Recovery (Concept +3 s)</h3>
+    <details class="input-group-panel" open data-mode-show="DIVE LOFT DTOS">
+      <summary class="input-group-title">SEM / Recovery (Concept +3 s)</summary>
       <div class="input-grid">
         <label class="field">
           <span>SEM End</span>
@@ -305,7 +305,7 @@ function bdpFormMarkup(number) {
           <input type="text" inputmode="decimal" data-cond="${number}" data-field="fragmentHeightMarginPercent">
         </label>
       </div>
-    </div>
+    </details>
 
     <div data-cond-banner="${number}"></div>
   `;
@@ -469,8 +469,8 @@ function syncFormFromModel(number) {
   const banner = sec.querySelector(`[data-cond-banner="${number}"]`);
   if (banner) {
     if (!solved) banner.innerHTML = "";
-    else if (!solved.ok) banner.innerHTML = `<div class="bdp-warning-banner error">${esc(solved.error)}</div>`;
-    else if (solved.warnings.length) banner.innerHTML = `<div class="bdp-warning-banner">Warnings: ${esc(solved.warnings.join(", "))}</div>`;
+    else if (!solved.ok) banner.innerHTML = `<div class="status-message invalid">${esc(solved.error)}</div>`;
+    else if (solved.warnings.length) banner.innerHTML = `<div class="status-message warning">Warnings: ${esc(solved.warnings.join(", "))}</div>`;
     else banner.innerHTML = "";
   }
 }
@@ -491,7 +491,7 @@ function renderResultAndZ(number) {
     msg.textContent = solved?.ok
       ? (solved.warnings.length ? solved.warnings.join(" · ") : `${DELIVERY_MODE_LABELS[entry.input.deliveryMode]} · Valid`)
       : (solved?.error ?? "Invalid inputs");
-    msg.className = `status-message ${solved?.ok ? (solved.warnings.length ? "warn" : "valid") : "invalid"}`;
+    msg.className = `status-message ${solved?.ok ? (solved.warnings.length ? "warning" : "valid") : "invalid"}`;
   }
 
   if (tbody) {

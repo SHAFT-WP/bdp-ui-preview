@@ -12,10 +12,10 @@ import { formatDeg, formatFt, formatNm, formatSec } from "../../../common/ui/dis
 
 export const CONDITION_NUMBERS = Object.freeze([1, 2, 3, 4]);
 export const CONDITION_COLORS = Object.freeze({
-  1: "#2563eb",
-  2: "#7c3aed",
-  3: "#0f766e",
-  4: "#c2410c",
+  1: "#4c5966",
+  2: "#8a3ab9",
+  3: "#2f9e6e",
+  4: "#b5651d",
 });
 
 export function defaultConditionInput(overrides = {}) {

@@ -1,0 +1,75 @@
+@import url("../common-ui-v1.1.css");
+/* Parts made common (2026-10-22) bring their CSS: input fields, DED, Flight UI, the shared BDP tab (index, 2026-10-26) (bombing app shared FE), time dial (Common UI). */
+@import url("../shared/input-fields-v1.1.css");
+@import url("../shared/ded-v1.1.css");
+@import url("../shared/flight-ui-v1.1.css");
+@import url("../shared/bdp-tab-v1.1.css");
+@import url("../../../common/ui/time-dial-v1.1.css");
+
+:root{color-scheme:dark}
+body.show-full-bdp .bdp-extra{display:grid}
+.flight-draft-section .section-head{display:flex;align-items:center;justify-content:space-between}.flight-draft-badge{font-size:10px;font-weight:800;color:var(--muted)}.flight-draft-note{margin:0;color:var(--muted);font-size:12px;line-height:1.5}.flight-draft-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.flight-weapon-field{max-width:320px}@media(max-width:620px){.flight-draft-grid{grid-template-columns:1fr}}
+.section-head,.result-panel-head{flex-wrap:wrap}
+.top-view-section .section-head h2{display:flex;align-items:center;gap:10px}
+.input-panel+.input-panel{margin-top:12px}
+.z-diagram-shell{width:100%;max-width:1140px;margin:auto;box-sizing:border-box;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.z-diagram-shell svg{width:100%;height:auto;display:block}
+:root{--offset:light-dark(#a35d00,#ffbd62);--offset-soft:light-dark(#fff4df,#3b2a14)}
+.driver{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:11px}.driver output{color:var(--value-result);font-weight:850}
+.offset-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.offset-card{display:grid;align-content:start;gap:7px;padding:10px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--field) 82%,transparent);min-width:0}.offset-card.span2{grid-column:span 2}.step{display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;border-radius:999px;background:var(--blue);color:#fff;font-size:12px;margin-right:6px}.offset-title{display:flex;align-items:center;font-size:13px;font-weight:900}.mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:8px}.mode-button{min-height:42px;border:1px solid var(--line);border-radius:10px;background:var(--field);font-weight:900;color:var(--text);cursor:pointer}.mode-button.active{border-color:var(--blue);background:var(--blue-soft);color:var(--blue)}.mode-pane.hidden,.mode-pane[hidden]{display:none}
+.reference-point-section{display:grid;gap:10px}.reference-mode-switch{margin-bottom:2px}.reference-input-pane{display:grid;gap:10px}.reference-advanced{grid-column:1/-1}.reference-advanced-body{display:grid;gap:10px}.reference-advanced .mode-pane{max-width:760px}
+.vip-input-card{border-color:color-mix(in srgb,var(--blue) 45%,var(--line))}.vip-to-target-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.to-target-chip{display:inline-flex;align-items:center;margin-left:8px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;font-size:9px;font-weight:950;letter-spacing:.03em;color:var(--muted);background:var(--field)}.to-target-chip.active{border-color:var(--blue);background:var(--blue-soft);color:var(--blue);box-shadow:0 0 0 1px color-mix(in srgb,var(--blue) 15%,transparent) inset}
+.readout.offset-heading{font-size:19px;font-weight:900;color:var(--value-result)}.status-message{margin-top:10px;border-radius:10px;padding:10px 12px;font-size:11px;line-height:1.5}.status-message.valid{background:var(--green-soft);color:var(--green)}.status-message.warning{background:var(--amber-soft);color:var(--amber)}.status-message.invalid{background:var(--red-soft);color:var(--red)}
+.top-view-section .section-head{display:block}.top-view-section .section-head h2{margin-bottom:10px}
+.capture-button:disabled{opacity:.42;cursor:default}
+/* Diagram CSS boundary (CSS-SPEC §1): the shell and svg box only; the Offset views set their own aspect ratio, strokes, text and label cursors. */
+.top-view-shell{border:1px solid #dfe6ee;border-radius:12px;background:#fff;overflow:hidden}#offset-top-view,svg[data-flight-topview]{display:block;width:100%;height:auto;background:#fff}
+.constraint-note{font-size:10px;color:var(--muted);line-height:1.4}.alias-note{font-size:10px;color:var(--amber);margin-top:6px}
+@media(max-width:980px){.offset-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.driver{align-items:flex-start;flex-direction:column}.offset-grid{grid-template-columns:1fr 1fr;gap:7px}.offset-card{padding:8px}.offset-card.span2{grid-column:span 2}.reference-advanced{grid-column:1/-1}.vip-to-target-grid{grid-template-columns:1fr 1fr}}
+
+/* Fields of one SEM only (owner 2026-10-18 / 2026-10-19): CSEM Target FPA, the Level SEM Turn and its bank rows. */
+[data-csem-only][hidden],[data-level-sem-only][hidden],[data-sem-turn-level-only][hidden],[data-sem-turn-slice-only][hidden]{display:none!important}
+/* Temp Def (temporary default staging, 2026-09-26): remove with the controller block. */
+.temp-def{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 8px;border:1px dashed var(--line);border-radius:12px}
+.temp-def-label{font-size:12px;font-weight:900;color:var(--muted)}
+.temp-def .tab-tool{min-height:32px;padding:5px 10px;font-size:12px;border-radius:9px}
+.temp-def-status{font-size:12px;color:var(--muted);white-space:nowrap}
+.flight-slot .top-view-section-like,.flight-slot .diagram-actions{margin-bottom:10px}
+/* Top View view toggles (IP Bottom): highlighted while on. */
+.capture-button.view-toggle[aria-pressed="true"]{border-color:var(--blue);background:var(--blue-soft);color:var(--blue)}
+/* Follower LOCK and ANGLE #n / TIME #n sit together at the right of the field title (LOCK button format). */
+.lock-group{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+/* BDP Top View + Profile block (2026-10-02): between each aircraft's Offset Top View and Z-Diagram,
+   shown only while that Top View's Full is on; one column, Top View then Profile. */
+.bdp-views{display:none}
+.bdp-views.show-full-views{display:block}
+.bdp-views.show-full-views .bdp-diagrams{display:grid;grid-template-columns:minmax(0,1fr);margin-top:0}
+/* INVALID input title (2026-10-12): the title of an input named by an INVALID message reads red. */
+label.input-invalid>span:first-child,label.input-invalid>span:first-child>span,label.input-invalid .offset-title,label.input-invalid .offset-title .step{color:var(--red)!important}
+/* BDP results shown in the input grid (Roll-in Bank, owner 2026-10-15): read-only, never typed. */
+input[data-bdp-result]{cursor:default;border-style:dashed;border-color:var(--muted)}
+/* SEM / Fragment readout title (owner 2026-10-15): shown with Full BDP, like its fields. */
+.bdp-extra-title{display:none}
+.section.show-full-bdp .bdp-extra-title{display:block}
+
+/* Flight Formation (owner sketch 2026-11-02): Form / Side, the BE's name readouts, the Formation top view. */
+.flight-formation-readouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:10px}
+.flight-formation-readouts output{color:var(--value-result,var(--text));font-weight:900;font-size:15px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.formation-components{margin-top:10px}
+.formation-top-view-shell{box-sizing:border-box;width:100%;max-width:560px;justify-self:center;border:1px solid #dfe6ee;border-radius:12px;background:#fff;overflow:hidden}
+.formation-top-view-shell svg{display:block;width:100%;height:auto}
+/* POP-UP group, #1–#4 (owner 2026-11-10): the fields of one row share their label / box / note rows (subgrid), so a
+   box lines up with its neighbour even when a label with a LOCK wraps to two lines on a phone; the label sits on the
+   box. The Pop-up Angle AUTO button fills its box row, as tall as the inputs beside it. */
+.popup-input-grid>.field{grid-row:span 3;grid-template-rows:subgrid;row-gap:7px}
+.popup-input-grid>.field>:first-child{align-self:end}
+.popup-input-grid>.field>.btn{align-self:stretch}
+/* AUTO starts its own row, a set with Min. Exposure below it (owner 2026-11-10). */
+.popup-input-grid>.popup-auto-field{grid-column:1}
+/* Min. Exposure (owner 2026-11-19): Calculate, the answer and Apply on one line, full width. */
+.popup-input-grid>.field:has(>.popup-min-row){grid-column:1/-1}
+.compound.popup-min-row{display:flex;flex-wrap:nowrap;gap:6px;align-items:stretch}
+.compound.popup-min-row>.btn{flex:0 0 auto;white-space:nowrap}
+.compound.popup-min-row>.readout{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Owner 2026-11-12: the Top View (and S&R) time dial under the picture, full width like the BDP 3D / HUD dials. */
+.top-view-time{margin-top:8px}.top-view-time .time-dial{margin-top:0}

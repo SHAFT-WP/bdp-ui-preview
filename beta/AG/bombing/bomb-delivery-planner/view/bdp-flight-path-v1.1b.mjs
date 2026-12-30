@@ -566,3 +566,123 @@ export function resolveDesignWindow(path, startEvent = BDP_DESIGN_EVENTS.ROLL_IN
   if (!(t1 > t0)) t1 = Math.max(t0 + 0.5, path.durationSec);
   return { startSec: t0, endSec: t1, spanSec: t1 - t0 };
 }
+
+function clipTimeSeries(samples, t0, t1, interp) {
+  if (!samples?.length) return [];
+  const first = samples[0].t;
+  const last = samples[samples.length - 1].t;
+  const a = Math.max(first, t0);
+  const b = Math.min(last, t1);
+  if (b < a - 1e-6) return [];
+  const out = [];
+  out.push(interp(a));
+  for (const s of samples) {
+    if (s.t > a + 1e-5 && s.t < b - 1e-5) out.push({ ...s });
+  }
+  if (b > a + 1e-5) out.push(interp(b));
+  return out;
+}
+
+/**
+ * Adapt a BDP v1.1b unified path into the exact path object consumed by Offset's
+ * renderBdp3dView (bdp-3d-view-v1.1.mjs), clipped to [startEvent, endEvent] and
+ * shifted by timeOffsetSec (for Simultaneous or Sequential multi-condition play).
+ */
+export function toOffset3dPathV1_1b(pathV11b, {
+  result = null,
+  startEvent = BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3,
+  endEvent = BDP_DESIGN_EVENTS.SEM,
+  timeOffsetSec = 0,
+} = {}) {
+  const win = resolveDesignWindow(pathV11b, startEvent, endEvent);
+  const shift = (t) => t - win.startSec + timeOffsetSec;
+
+  // Clip aircraft samples to [win.startSec, win.endSec]
+  let clippedAc = clipTimeSeries(pathV11b.samples, win.startSec, win.endSec, (t) => aircraftStateAtV1_1b(pathV11b, t));
+  if (clippedAc.length < 2) {
+    const p0 = aircraftStateAtV1_1b(pathV11b, win.startSec);
+    clippedAc = [{ ...p0, t: win.startSec }, { ...p0, t: win.startSec + 0.5 }];
+  }
+
+  // Separate pre-roll-in approach vs main samples (bdp-3d-view draws approach + samples seamlessly)
+  const approach = [];
+  const mainSamples = [];
+  for (const s of clippedAc) {
+    const mapped = {
+      ...s,
+      t: shift(s.t),
+      phase: s.phase === "pull-up" ? "popup-pull-up" : s.phase,
+    };
+    if (s.phase === "approach") approach.push(mapped);
+    else mainSamples.push(mapped);
+  }
+  if (mainSamples.length < 2) {
+    // If window is entirely inside approach or single point, promote approach into mainSamples
+    const combined = [...approach, ...mainSamples];
+    approach.length = 0;
+    mainSamples.length = 0;
+    for (const s of combined) mainSamples.push({ ...s, phase: s.phase === "approach" ? "tracking" : s.phase });
+  } else if (approach.length > 0) {
+    // Join approach cleanly to first mainSample
+    approach.push({ ...mainSamples[0], phase: "approach" });
+  }
+
+  // Clip bomb trajectory to [win.startSec, win.endSec]
+  const rawBomb = clipTimeSeries(pathV11b.bombSamples, win.startSec, win.endSec, (t) => bombStateAtV1_1b(pathV11b, t))
+    .filter(Boolean)
+    .map((b) => ({ ...b, t: shift(b.t) }));
+
+  const relT = pathV11b.events.BOMB_RELEASE;
+  const trackT = pathV11b.events.loftOrTossPoint ?? pathV11b.events.trackPoint ?? win.startSec;
+  const relState = aircraftStateAtV1_1b(pathV11b, relT);
+  const trackState = aircraftStateAtV1_1b(pathV11b, trackT);
+  const pub = result?.public ?? null;
+  const fragRaw = pub?.fragment;
+  const impactT = shift(pathV11b.events.BOMB_IMPACT);
+  const fragment = fragRaw && Number.isFinite(fragRaw.radiusFt) && Number.isFinite(fragRaw.heightAglFt)
+    ? {
+        radiusFt: fragRaw.radiusFt,
+        heightAglFt: fragRaw.heightAglFt,
+        timeSec: fragRaw.timeSec ?? 25,
+        peakAfterImpactSec: fragRaw.peakAfterImpactSec ?? 1,
+        impactT,
+        impact: { x: rawBomb.at(-1)?.x ?? 0, y: rawBomb.at(-1)?.y ?? 0, z: 0 },
+      }
+    : null;
+
+  // Aim-off point for Dive mode
+  let aim = null;
+  if (pathV11b.deliveryMode === "DIVE" && result?.local?.aimOffDistanceFt > 0) {
+    aim = { x: 0, y: -result.local.aimOffDistanceFt, z: 0 };
+  }
+
+  const startT = timeOffsetSec;
+  const endT = timeOffsetSec + win.spanSec;
+
+  return {
+    deliveryMode: pathV11b.deliveryMode,
+    rollDirection: pathV11b.rollDirection,
+    elevationMslFt: pathV11b.elevationMslFt,
+    approach,
+    samples: mainSamples,
+    bomb: rawBomb,
+    target: { x: 0, y: 0, z: 0 },
+    aim,
+    trackPoint: { ...trackState, t: shift(trackT) },
+    trackPointT: shift(trackT),
+    release: { ...relState, t: shift(relT) },
+    releaseT: shift(relT),
+    fragment,
+    sem: pub?.sem ?? result?.sem ?? null,
+    startT,
+    endT,
+    window: win,
+    events: {
+      start: startT,
+      release: shift(relT),
+      impact: impactT,
+      sem: shift(pathV11b.events.SEM),
+    },
+  };
+}
+
