@@ -13,6 +13,7 @@ import {
 } from "../../../../common/diagram/svg-primitives-v1.1.mjs?v=1.1";
 import { createSmartLabelLayout } from "../../../../common/diagram/svg-smart-label-v1.1.mjs?v=1.1";
 import { formatDeg, formatFt, formatNm } from "../../../../common/ui/display-precision-v1.1.mjs";
+import { BDP_F16_MESH_V0_1 as F16_MESH } from "./bdp-f16-mesh-v1.1.mjs?v=1.1";
 import { BDP_PROFILE_LEGEND, BDP_VIEW_COLORS as C, bdpOffsetTextBase, bdpProfileTitle } from "./bdp-view-style-v1.1.mjs?v=1.1";
 
 // Dive Profile — BDP-owned view in the V2 unified view grammar (common/diagram/SPEC.md; BDP FE SPEC
@@ -57,6 +58,94 @@ export const BDP_PROFILE_VIEW_V0_2 = Object.freeze({
 });
 
 export { bdpProfileTitle };
+
+// Orthographic side projection of the approved 3D F-16 mesh (BDP_F16_MESH_V0_1) for 2D Profile endpoints.
+// Fuselage belly (z = -0.89 m) to vertical stabilizer top (z = +3.01 m) = 3.90 m; scaled uniformly so
+// belly-to-fin height equals ~1.5x the profile label font size.
+const F16_SIDE_BELLY_TO_FIN_M = 3.90;
+const F16_SIDE_PATHS = (() => {
+  const norm3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const buildSide = (facing) => {
+    // facing = +1: aircraft flies left->right (viewed from starboard +x looking toward -x; screen u = +y, v = -z).
+    // facing = -1: aircraft flies right->left (viewed from port -x looking toward +x; screen u = -y, v = -z).
+    const viewDir = [facing, 0, 0];
+    const lightDir = norm3([0.45 * facing, 0.35, 0.82]);
+    const projected = [];
+    for (const { vertices, color } of F16_MESH.faces) {
+      if (vertices.length < 3) continue;
+      const pts = vertices.map(([x, y, z]) => [facing * y, -z]);
+      let area = 0;
+      let depthSum = 0;
+      for (let i = 0; i < pts.length; i += 1) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        area += a[0] * b[1] - b[0] * a[1];
+        depthSum += vertices[i][0] * facing;
+      }
+      if (Math.abs(area) * 0.5 < 0.0005) continue;
+      const e1 = [vertices[1][0] - vertices[0][0], vertices[1][1] - vertices[0][1], vertices[1][2] - vertices[0][2]];
+      const e2 = [vertices[2][0] - vertices[0][0], vertices[2][1] - vertices[0][1], vertices[2][2] - vertices[0][2]];
+      let normal = norm3([e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]);
+      if (dot3(normal, viewDir) < 0) normal = normal.map((n) => -n);
+      const shade = Math.round((0.72 + 0.35 * Math.max(0, dot3(normal, lightDir))) * 20) / 20;
+      const fill = `rgb(${color.map((c) => Math.min(255, Math.round(c * shade))).join(",")})`;
+      const ordered = area > 0 ? pts : [...pts].reverse();
+      projected.push({
+        depth: depthSum / vertices.length, // smaller depth is farther from viewer; draw ascending
+        fill,
+        d: `M${ordered.map(([u, v]) => `${u.toFixed(3)},${v.toFixed(3)}`).join("L")}Z`,
+      });
+    }
+    projected.sort((a, b) => a.depth - b.depth);
+    const merged = [];
+    for (const face of projected) {
+      if (!merged.length || merged.at(-1).fill !== face.fill) merged.push({ fill: face.fill, d: [face.d] });
+      else merged.at(-1).d.push(face.d);
+    }
+    return merged.map((run) => ({ fill: run.fill, d: run.d.join("") }));
+  };
+  return Object.freeze({ right: buildSide(1), left: buildSide(-1) });
+})();
+
+/**
+ * Append the 3D F-16 mesh side projection at the final endpoint of a 2D Profile path.
+ * Automatically faces left when the path tangent moves right-to-left (dx < 0) so the canopy and vertical fin stay upright.
+ */
+export function appendF16SideProfile(root, { x, y, dx = 1, dy = 0, fontSizePx = 12, heightRatio = 1.5, role = "profile-end-f16" } = {}) {
+  if (!root || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const dist = Math.hypot(dx, dy);
+  const ux = dist > 1e-6 ? dx : 1;
+  const uy = dist > 1e-6 ? dy : 0;
+  const facing = ux < -1e-6 ? -1 : 1;
+  const angleRad = facing === 1 ? Math.atan2(uy, ux) : Math.atan2(-uy, -ux);
+  const angleDeg = (angleRad * 180) / Math.PI;
+  const heightPx = Math.max(8, (Number(fontSizePx) || 12) * heightRatio);
+  const scale = heightPx / F16_SIDE_BELLY_TO_FIN_M;
+  const group = svgNode("g", {
+    "data-profile-role": role,
+    "data-f16-facing": facing === 1 ? "right" : "left",
+    "data-f16-height-px": heightPx.toFixed(1),
+    transform: `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angleDeg.toFixed(2)}) scale(${scale.toFixed(4)})`,
+  });
+  for (const run of (facing === 1 ? F16_SIDE_PATHS.right : F16_SIDE_PATHS.left)) {
+    group.append(svgNode("path", { d: run.d, fill: run.fill }));
+  }
+  root.append(group);
+  return group;
+}
+
+function lastSegmentTangent(points) {
+  if (!Array.isArray(points) || points.length < 2) return null;
+  const end = points[points.length - 1];
+  for (let i = points.length - 2; i >= 0; i -= 1) {
+    const prev = points[i];
+    const dx = end.x - prev.x;
+    const dy = end.y - prev.y;
+    if (Math.hypot(dx, dy) >= 0.5) return { x: end.x, y: end.y, dx, dy };
+  }
+  return { x: end.x, y: end.y, dx: 1, dy: 0 };
+}
 
 const WIDTH = BDP_PROFILE_VIEW_V0_2.canvas.width;
 const PLOT_LEFT = 230;
@@ -304,9 +393,19 @@ export function renderBdpProfileView(svg, result, options = {}) {
   if (aimOff) root.append(svgNode("circle", { cx: aimOff.x, cy: aimOff.y, r: 5, fill: "#ffffff", stroke: C.impact, "stroke-width": 2 }));
   if (aircraftAt) root.append(svgNode("circle", { cx: aircraftAt.x, cy: aircraftAt.y, r: 7, fill: "#ffffff", stroke: C.flightPath, "stroke-width": 3, "data-profile-role": "aircraft-now" }));
 
+  // Attach F-16 3D side projection at the final endpoint of the 2D profile aircraft path (belly-to-fin ≈ 1.5× label font size).
+  const profileEnd = semPoints.length >= 2
+    ? lastSegmentTangent(semPoints.map(([x, y]) => ({ x, y })))
+    : { x: release.x, y: release.y, dx: release.x - track.x, dy: release.y - track.y };
+  const f16FontSizePx = 14 * textScale;
+  if (profileEnd) {
+    appendF16SideProfile(root, { ...profileEnd, fontSizePx: f16FontSizePx, heightRatio: 1.5 });
+  }
+
   // Labels: on their element, or joined to it by a leader (Common smart labels).
   const labels = createSmartLabelLayout(root, { width: WIDTH, height: HEIGHT, labelPad: 8, pathPad: 5, charWidthEm: 0.64 });
   [track, release, target].forEach((point) => labels.reservePoint(point, 9));
+  if (profileEnd) labels.reservePoint(profileEnd, f16FontSizePx * 0.9);
   if (aimOff) labels.reservePoint(aimOff, 8);
   labels.reserveSegment(track, release, 5);
   if (aimOff) labels.reserveSegment(release, aimOff, 4);

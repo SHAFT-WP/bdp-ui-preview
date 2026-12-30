@@ -5,7 +5,7 @@ import {
   svgNode,
 } from "../../../../common/diagram/svg-primitives-v1.1.mjs?v=1.1";
 import { formatDeg, formatFt, formatNm, formatSec } from "../../../../common/ui/display-precision-v1.1.mjs?v=1.1";
-import { renderBdpProfileView } from "./bdp-profile-view-v1.1.mjs?v=1.1";
+import { appendF16SideProfile, renderBdpProfileView } from "./bdp-profile-view-v1.1.mjs?v=1.1";
 import { BDP_VIEW_COLORS as C } from "./bdp-view-style-v1.1.mjs?v=1.1";
 
 // BDP v1.1.b Unified 2D Profile View (LEVEL / DIVE / LOFT / DTOS)
@@ -235,8 +235,10 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
   });
 
   // SEM egress projection
-  if (semPts.length >= 2) {
-    drawPath(root, semPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) })), {
+  const pullScreenPts = pullUpPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) }));
+  const semScreenPts = semPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) }));
+  if (semScreenPts.length >= 2) {
+    drawPath(root, semScreenPts, {
       stroke: C.verticalTracking, "stroke-width": 2.4, "stroke-dasharray": "6 4", "stroke-linecap": "round",
     });
   }
@@ -245,6 +247,20 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
   drawPath(root, bombPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) })), {
     stroke: C.bomb, "stroke-width": 2.6, "stroke-dasharray": "6 5", "stroke-linecap": "round",
   });
+
+  // Attach F-16 3D side projection at the final endpoint of the 2D profile aircraft path (belly-to-fin ≈ 1.5× label font size).
+  const activeAcPts = semScreenPts.length >= 2 ? semScreenPts : pullScreenPts;
+  if (activeAcPts.length >= 1) {
+    const end = activeAcPts[activeAcPts.length - 1];
+    let dx = 1;
+    let dy = 0;
+    for (let i = activeAcPts.length - 2; i >= 0; i -= 1) {
+      const ddx = end.x - activeAcPts[i].x;
+      const ddy = end.y - activeAcPts[i].y;
+      if (Math.hypot(ddx, ddy) >= 0.5) { dx = ddx; dy = ddy; break; }
+    }
+    appendF16SideProfile(root, { x: end.x, y: end.y, dx, dy, fontSizePx: 11.5, heightRatio: 1.5 });
+  }
 
   // Target marker
   const tgtX = xs(groundRangeFt);
@@ -276,7 +292,7 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
     }
   } else {
     const relPt = pullUpPts[pullUpPts.length - 1];
-    if (relPt) drawDot(root, xs(relPt.xFt), ys(relPt.zFt), accent, `Rel ${formatFt(p.effectiveReleaseAltitudeMslFt)}`, -12, "start");
+    if (relPt) drawDot(root, xs(relPt.xFt), ys(relPt.zFt), accent, `Rel ${formatFt(p.effectiveReleaseAltitudeMslFt)}`, -18, "start");
   }
 
   // Bottom chained ground dimensions

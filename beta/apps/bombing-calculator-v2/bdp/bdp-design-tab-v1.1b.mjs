@@ -52,6 +52,18 @@ const CAMERA_PRESETS = Object.freeze({
   SIDE: Object.freeze({ azimuthDeg: 90, elevationDeg: 1 }),
 });
 
+// Key point colors matching bdp-diagrams-panel-v1.1.mjs (Offset / POP-UP / BOX / Wheel FEs).
+const KEY_POINT_COLORS = Object.freeze({
+  start: "#7d8b99",
+  rollIn: "#c247c2",
+  track: "#176dac",
+  loft: "#c9a227",
+  toss: "#c9a227",
+  release: "#087b4c",
+  impact: "#d64545",
+  semEnd: "#7048b6",
+});
+
 function esc(text) {
   return String(text ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
 }
@@ -159,14 +171,17 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
           </div>
 
           <div class="bdp-flight-time">
-            <div class="diagram-action-row time-dial" role="group" aria-label="3D playback time">
+            <div class="diagram-action-row time-dial" data-time-dial="design-3d" role="group" aria-label="3D playback time">
               <span class="diagram-control-label">Time</span>
               <button class="capture-button time-dial-play" type="button" data-play-toggle aria-pressed="false">Play</button>
               <button class="capture-button time-dial-speed" type="button" data-play-speed title="Play speed: 1× / 2×">1×</button>
-              <input class="time-dial-range" type="range" min="0" max="10" step="0.05" value="0" data-play-slider aria-label="3D playback time">
+              <span class="time-dial-track" style="position:relative;display:inline-flex;align-items:center;align-self:center;height:24px">
+                <input class="time-dial-range" type="range" min="0" max="10" step="0.05" value="0" data-play-slider aria-label="3D playback time">
+                <span data-time-marks style="position:absolute;left:0;right:0;top:0;bottom:0;pointer-events:none"></span>
+              </span>
               <button class="capture-button diagram-scale-output time-dial-output" type="button" data-play-output aria-pressed="false" title="Press to reset to static">Off</button>
-              <span class="design-keypoints" data-3d-keypoints></span>
             </div>
+            <div class="diagram-action-row time-dial-points" data-time-points data-3d-keypoints role="group" aria-label="Key points: move the time there" style="display:flex;flex-wrap:wrap;width:auto;max-width:100%;gap:4px;margin-top:4px"></div>
           </div>
         </div>
 
@@ -227,6 +242,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
   const playToggle = host.querySelector("[data-play-toggle]");
   const playSpeedBtn = host.querySelector("[data-play-speed]");
   const playSlider = host.querySelector("[data-play-slider]");
+  const timeMarksHost = host.querySelector("[data-time-marks]");
   const playOutput = host.querySelector("[data-play-output]");
   const keypointsHost = host.querySelector("[data-3d-keypoints]");
   const tableHost = host.querySelector("[data-compare-table-host]");
@@ -351,28 +367,94 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     return { items, totalDurationSec, refEventTimes };
   }
 
+  function collectKeyPointsForItem(item, totalDurationSec, prefix = "") {
+    const path = item.path;
+    const ev = path.events;
+    const mode = path.deliveryMode;
+    const startLabel = state.startEvent === BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3
+      ? "Roll-in −3 s"
+      : (BDP_DESIGN_EVENT_LABELS[state.startEvent] ?? "Start");
+    const hasRollInPhase = path.samples?.some((s) => s.phase === "roll-in");
+    const raw = [];
+    if (state.startEvent === BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3) {
+      raw.push({ key: `${prefix}start`, label: `${prefix}${startLabel}`, t: ev.start, color: KEY_POINT_COLORS.start });
+    }
+    if (hasRollInPhase && Number.isFinite(ev.rollIn) && ev.rollIn >= ev.start - 0.01) {
+      if (!raw.some((p) => Math.abs(p.t - ev.rollIn) <= 0.05)) {
+        raw.push({ key: `${prefix}rollIn`, label: `${prefix}Roll-in`, t: ev.rollIn, color: KEY_POINT_COLORS.rollIn });
+      }
+    }
+    if ((mode === "DIVE" || mode === "DTOS") && Number.isFinite(ev.track) && ev.track >= ev.start - 0.01) {
+      if (!raw.some((p) => Math.abs(p.t - ev.track) <= 0.05)) {
+        raw.push({ key: `${prefix}track`, label: `${prefix}Track`, t: ev.track, color: KEY_POINT_COLORS.track });
+      }
+    }
+    if ((mode === "LOFT" || mode === "DTOS") && Number.isFinite(ev.loftOrToss) && ev.loftOrToss >= ev.start - 0.01) {
+      if (!raw.some((p) => Math.abs(p.t - ev.loftOrToss) <= 0.05)) {
+        raw.push({
+          key: `${prefix}${mode === "DTOS" ? "toss" : "loft"}`,
+          label: `${prefix}${mode === "DTOS" ? "Toss Pt" : "Loft Pt"}`,
+          t: ev.loftOrToss,
+          color: mode === "DTOS" ? KEY_POINT_COLORS.toss : KEY_POINT_COLORS.loft,
+        });
+      }
+    }
+    raw.push(
+      { key: `${prefix}release`, label: `${prefix}Release`, t: ev.release, color: KEY_POINT_COLORS.release },
+      { key: `${prefix}impact`, label: `${prefix}Impact`, t: ev.impact, color: KEY_POINT_COLORS.impact },
+    );
+    if (mode !== "LEVEL" && Number.isFinite(ev.sem) && ev.sem > ev.release + 0.05) {
+      raw.push({ key: `${prefix}semEnd`, label: `${prefix}SEM End`, t: ev.sem, color: KEY_POINT_COLORS.semEnd });
+    }
+    return raw
+      .filter((p) => Number.isFinite(p.t) && p.t >= -0.01 && p.t <= totalDurationSec + 0.05)
+      .sort((a, b) => a.t - b.t);
+  }
+
   function renderKeypoints(sceneData) {
-    const first = sceneData.items[0];
-    if (!first) {
+    if (!sceneData.items.length) {
+      timeMarksHost?.replaceChildren();
       keypointsHost.replaceChildren();
+      keypointsHost.dataset.kpKey = "";
       return;
     }
-    const ev = first.path.events;
-    const pts = [
-      ["Start", ev.start],
-      ["Release", ev.release],
-      ["SEM", ev.sem],
-      ["Impact", ev.impact],
-    ]
-      .filter(([, t]) => Number.isFinite(t) && t >= -0.01 && t <= sceneData.totalDurationSec + 0.05)
-      .sort((a, b) => a[1] - b[1]);
+    const total = sceneData.totalDurationSec;
+    const pts = state.playMode === "SEQUENTIAL" && sceneData.items.length > 1
+      ? sceneData.items.flatMap((it) => collectKeyPointsForItem(it, total, `#${it.number} `))
+      : collectKeyPointsForItem(sceneData.items[0], total, "");
 
-    const key = pts.map(([l, t]) => `${l}:${t.toFixed(2)}`).join("|");
+    const key = `${total.toFixed(2)}|` + pts.map((p) => `${p.key}:${p.label}:${p.t.toFixed(2)}:${p.color}`).join("|");
     if (keypointsHost.dataset.kpKey === key) return;
     keypointsHost.dataset.kpKey = key;
-    keypointsHost.innerHTML = pts
-      .map(([label, t]) => `<button class="capture-button" type="button" data-kp-time="${Math.min(sceneData.totalDurationSec, Math.max(0, t)).toFixed(2)}">${label}</button>`)
-      .join("");
+
+    // Vertical bars on the play slider track — exact same format as bdp-diagrams-panel-v1.1.mjs (other FEs).
+    if (timeMarksHost) {
+      const ticks = total > 0 ? pts.map((p) => {
+        const frac = Math.min(1, Math.max(0, p.t / total));
+        const tick = document.createElement("span");
+        tick.dataset.timeMark = p.key;
+        tick.title = p.label;
+        tick.setAttribute(
+          "style",
+          `position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;border-radius:2px;left:calc(8px + ${(frac * 100).toFixed(2)}% - ${(frac * 16).toFixed(2)}px);background:${p.color};opacity:.9`,
+        );
+        return tick;
+      }) : [];
+      timeMarksHost.replaceChildren(...ticks);
+    }
+
+    // Matching key-point buttons with 4px color-coded left border — exact same format as other FEs.
+    keypointsHost.replaceChildren(...pts.map((p) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "capture-button";
+      btn.dataset.timePoint = p.key;
+      btn.dataset.kpTime = Math.min(total, Math.max(0, p.t)).toFixed(2);
+      btn.title = `Move the time to ${p.label}`;
+      btn.setAttribute("style", `min-height:26px;padding:2px 8px;font-size:11px;border-left:4px solid ${p.color}`);
+      btn.textContent = p.label;
+      return btn;
+    }));
   }
 
   function render3dOnly() {

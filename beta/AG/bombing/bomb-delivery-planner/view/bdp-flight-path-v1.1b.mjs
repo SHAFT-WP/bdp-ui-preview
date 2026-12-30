@@ -687,6 +687,10 @@ export function toOffset3dPathV1_1b(pathV11b, {
     window: win,
     events: {
       start: startT,
+      rollIn: pathV11b.events.rollIn != null ? shift(pathV11b.events.rollIn) : null,
+      track: pathV11b.events.trackPoint != null ? shift(pathV11b.events.trackPoint) : null,
+      loftOrToss: pathV11b.events.loftOrTossPoint != null ? shift(pathV11b.events.loftOrTossPoint) : null,
+      pullUpBottom: pathV11b.events.pullUpBottom != null ? shift(pathV11b.events.pullUpBottom) : null,
       release: shift(relT),
       impact: impactT,
       sem: shift(pathV11b.events.SEM),
