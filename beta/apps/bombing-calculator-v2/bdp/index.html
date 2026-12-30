@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BDP Tactics · Beta (v1.1b)</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./bdp-beta.css">
+</head>
+<body class="bdp-beta-wide bombing-wide">
+<main class="app" id="bdp-beta-calculator">
+  <header class="topbar">
+    <div>
+      <h1 id="bdp-page-title">BDP Tactics <span class="bdp-beta-badge">BETA v1.1b</span></h1>
+      <div class="subline">Level · Dive · Loft · DTOS · Condition Comparison</div>
+    </div>
+    <div class="toolbar">
+      <label class="flight-size-control" for="flight-size">
+        <span>Conditions</span>
+        <select id="flight-size">
+          <option value="1">1</option>
+          <option value="2" selected>2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+        </select>
+      </label>
+      <span class="rev">v1.1b · BDP BETA</span>
+    </div>
+  </header>
+
+  <!-- Condition #1 BDP Input Tab (Conditions #2-#4 mounted in #flight-followers via Condition Adapter) -->
+  <section class="section bdp-tab-section" data-tab="bdp" data-bdp-cond="1" aria-labelledby="bdp-title-1"></section>
+
+  <!-- Save / Load Tab (HTML Save / Save As / Load + Browser Storage; no BMS .ini loading) -->
+  <section class="section save-section" data-tab="save" aria-labelledby="save-title">
+    <div class="section-head"><h2 id="save-title">Save/Load</h2></div>
+    <p class="flight-draft-note">Save keeps all Conditions (#1–#4) and Design tab selections in this browser. Save As exports a self-contained HTML snapshot that can be opened later with Load.</p>
+    <div class="save-actions">
+      <button class="btn" id="work-save" type="button">Save</button>
+      <button class="btn" id="file-save-as" type="button">Save As</button>
+      <button class="btn" id="file-load" type="button">Load</button>
+      <button class="btn" id="work-default" type="button">Load Default</button>
+    </div>
+    <p class="flight-draft-note" id="file-current">현재 파일: 없음</p>
+    <output id="save-status" class="status-message valid" role="status">-</output>
+  </section>
+
+  <!-- Per-condition Centre BDP Views (Roll-in Top View + HUD View) -->
+  <div class="bdp-views" data-bdp-views="1" data-output-aircraft="1" data-aircraft-output="bdp">
+    <div data-bdp-diagrams-host="1"></div>
+  </div>
+
+  <!-- Per-condition Review: Result #1 -->
+  <section class="section compact-results" id="result-section-1" data-result-panel data-output-aircraft="1" data-aircraft-output="result">
+    <div class="result-panel-head">
+      <h2>Result · Condition #1</h2>
+      <span id="state-pill" class="status ok">VALID</span>
+    </div>
+    <div class="result-panel-body">
+      <div data-result-group>
+        <h3>Bomb Delivery Profile</h3>
+        <table><tbody class="result-rows" id="result-body-1"></tbody></table>
+      </div>
+      <div id="constraint-message" class="status-message valid">-</div>
+    </div>
+  </section>
+
+  <!-- Per-condition Review: Z-Diagram #1 (Dive & DTOS only) -->
+  <section class="section z-diagram-section" data-output-aircraft="1" data-aircraft-output="z" aria-labelledby="z-title-1">
+    <div class="section-head">
+      <h2 id="z-title-1">Z-Diagram · Condition #1</h2>
+    </div>
+    <div class="z-diagram-shell">
+      <svg id="z-svg-1" viewBox="0 0 650 770" role="img" aria-label="Condition #1 Z-Diagram"><g data-z-root></g></svg>
+    </div>
+  </section>
+
+  <!-- Conditions #2-#4 slots (built by controller-v1.1b.mjs) -->
+  <div id="flight-followers"></div>
+</main>
+<script type="module" src="./wide-layout-v1.1b.mjs"></script>
+</body>
+</html>
