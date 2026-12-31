@@ -547,9 +547,25 @@ function renderCentreBdpViews(visibleNumbers) {
       }
     } else {
       delete host.dataset.bdpPanelMounted;
-      host.innerHTML = `<div class="design-card"><h3>Condition #${n} · ${esc(DELIVERY_MODE_LABELS[mode])} Detail</h3><p style="font-size:12px;color:#64748b;margin:0 0 8px">3D Slant/Top/Side 오버랩 및 비교 테이블은 <b>Design</b> 탭에서 확인할 수 있습니다.</p><svg data-bdp-fallback-profile="${n}" style="width:100%;height:auto"></svg></div>`;
+      const showSem = host.dataset.bdpFallbackSem === "1";
+      host.innerHTML = `<div class="design-card">
+        <div class="design-profile-head">
+          <h3 style="margin:0">Condition #${n} · ${esc(DELIVERY_MODE_LABELS[mode])} Detail</h3>
+          <label class="design-sem-check"><input type="checkbox" data-bdp-fallback-sem="${n}"${showSem ? " checked" : ""}> SEM</label>
+        </div>
+        <p style="font-size:12px;color:#64748b;margin:0 0 8px">3D Slant/Top/Side 오버랩 및 비교 테이블은 <b>Design</b> 탭에서 확인할 수 있습니다.</p>
+        <div class="design-profile-canvas"><svg data-bdp-fallback-profile="${n}" style="width:100%;height:auto"></svg></div>
+      </div>`;
       const svg = host.querySelector(`[data-bdp-fallback-profile="${n}"]`);
-      if (svg) renderBdpProfileViewV1_1b(svg, entry.solved.result, { aircraftNumber: n });
+      const cb = host.querySelector(`[data-bdp-fallback-sem="${n}"]`);
+      const drawFallback = () => {
+        if (svg) renderBdpProfileViewV1_1b(svg, entry.solved.result, { aircraftNumber: n, showSem: Boolean(cb?.checked) });
+      };
+      drawFallback();
+      cb?.addEventListener("change", () => {
+        host.dataset.bdpFallbackSem = cb.checked ? "1" : "0";
+        drawFallback();
+      });
     }
   }
 }

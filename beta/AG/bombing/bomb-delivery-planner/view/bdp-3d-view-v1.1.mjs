@@ -695,10 +695,26 @@ export function renderBdp3dView(svg, path, options = {}) {
     for (let y = minY + stepFt; y < maxY - 1; y += stepFt) add(polyline([[minX, y, 0], [maxX, y, 0]], { stroke: "#d3dae2", "stroke-width": 1, "data-3d-role": "grid" }));
   }
 
-  // Ground shadow of the path and drop lines at the Roll-in Point, Track Point and Release.
+  // Ground shadow of the path and drop lines at key points (Roll-in, Track, Loft/Toss, Release, Apex, SEM End).
   add(polyline([...approach, ...path.samples].map((s) => [s.x, s.y, 0]), { stroke: "#8f9aa6", "stroke-width": 1.4, "stroke-opacity": 0.7, "data-3d-role": "shadow" }));
-  const marks = [...bdp3dApproachMarks(approach), [path.samples[0], "Roll-in"], [path.trackPoint, "Track Point"], ...(path.releaseT > path.trackPointT ? [[path.release, "Release"]] : [])];
-  for (const [p] of marks) add(polyline([[p.x, p.y, 0], P(p)], { stroke: "#8f9aa6", "stroke-width": 1, "stroke-dasharray": "3 3", "data-3d-role": "drop-line" }));
+  const hasCustomRefs = Array.isArray(path.keyReferencePoints);
+  const marks = hasCustomRefs
+    ? [...bdp3dApproachMarks(approach), ...path.keyReferencePoints.map((kp) => [kp, kp.label, kp.key, kp.color])]
+    : [...bdp3dApproachMarks(approach), [path.samples[0], "Roll-in"], [path.trackPoint, "Track Point"], ...(path.releaseT > path.trackPointT ? [[path.release, "Release"]] : [])];
+  for (const [p, , kpKey, kpColor] of marks) {
+    add(polyline([[p.x, p.y, 0], P(p)], {
+      stroke: hasCustomRefs ? "#7b8794" : "#8f9aa6",
+      "stroke-width": hasCustomRefs ? 0.9 : 1,
+      "stroke-dasharray": "3 3",
+      ...(hasCustomRefs ? { "stroke-opacity": 0.72 } : {}),
+      "data-3d-role": "drop-line",
+      ...(kpKey ? { "data-key-point": kpKey } : {}),
+    }));
+    if (hasCustomRefs && !cockpit) {
+      const foot = at([p.x, p.y, 0]);
+      if (foot) add(svgNode("circle", { cx: foot.x.toFixed(1), cy: foot.y.toFixed(1), r: 2.2, fill: kpColor ?? "#7b8794", "fill-opacity": 0.8, "data-3d-role": "drop-foot", ...(kpKey ? { "data-key-point": kpKey } : {}) }));
+    }
+  }
 
   // Fragment dome on the impact point: (x² + y²)/R² + z²/H² = 1 above the ground. Its outline is the convex hull of
   // surface points; two meridians and a mid ring give its shape. Largest size dashed, size at t filled.
@@ -786,6 +802,18 @@ export function renderBdp3dView(svg, path, options = {}) {
       add(polyline(other.approach.map(P), { stroke: color, 'stroke-width': 6, 'stroke-opacity': 0.3, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'data-3d-role': 'fleet-approach-halo', 'data-aircraft-number': item.number }));
       for (const leg of legs) if (leg.points.length >= 2) pathLine(leg.points, { stroke: BDP_3D_VIEW_V0_1.phaseColors[leg.phase], 'stroke-width': 2.2, 'stroke-linejoin': 'round', 'data-3d-role': 'fleet-approach', 'data-leg': leg.phase, 'data-aircraft-number': item.number });
     }
+    if (!cockpit && Array.isArray(other.keyReferencePoints)) {
+      for (const kp of other.keyReferencePoints) {
+        add(polyline([[kp.x, kp.y, 0], P(kp)], {
+          stroke: color, "stroke-width": 0.85, "stroke-dasharray": "3 3", "stroke-opacity": 0.48,
+          "data-3d-role": "drop-line", "data-aircraft-number": item.number, "data-key-point": kp.key,
+        }));
+        const foot = at([kp.x, kp.y, 0]);
+        if (foot) add(svgNode("circle", { cx: foot.x.toFixed(1), cy: foot.y.toFixed(1), r: 2, fill: color, "fill-opacity": 0.65, "data-3d-role": "drop-foot", "data-aircraft-number": item.number, "data-key-point": kp.key }));
+        const pt2 = at(P(kp));
+        if (pt2) add(svgNode("circle", { cx: pt2.x.toFixed(1), cy: pt2.y.toFixed(1), r: 3, fill: "#ffffff", stroke: color, "stroke-width": 1.4, "data-3d-role": "fleet-mark", "data-aircraft-number": item.number, "data-key-point": kp.key }));
+      }
+    }
     pathLine(other.samples, { stroke: color, 'stroke-width': 2.3, 'data-3d-role': 'fleet-path', 'data-aircraft-number': item.number });
     if (other.bomb?.length >= 2) add(polyline(other.bomb.map(P), { stroke: color, 'stroke-width': 1.8, 'stroke-dasharray': options.bombDashed ? '5 5' : '2 3', 'stroke-linecap': 'round', 'data-3d-role': 'fleet-bomb', 'data-aircraft-number': item.number }));
     const target = at(P(other.target));
@@ -805,11 +833,22 @@ export function renderBdp3dView(svg, path, options = {}) {
     const tick = polyline([[q[0] - r[0] * wingFt, q[1] - r[1] * wingFt, q[2] - r[2] * wingFt], [q[0] + r[0] * wingFt, q[1] + r[1] * wingFt, q[2] + r[2] * wingFt]], { stroke: cockpit ? "#9ca9ad" : "#4b5866", "stroke-width": 1.2 });
     if (tick) ticks.append(tick);
   }
+  const placedMarkLabels = [];
   for (const [p, label] of marks) {
     const q = at(P(p));
     if (q && !cockpit) {
       add(svgNode("circle", { cx: q.x.toFixed(1), cy: q.y.toFixed(1), r: 4, fill: "#ffffff", stroke: "#203a63", "stroke-width": 1.6, "data-3d-role": "mark" }));
-      add(text({ x: q.x + 8, y: q.y - 8 }, label));
+      let ly = q.y - 8;
+      if (hasCustomRefs) {
+        const lx = q.x + 8;
+        for (const prev of placedMarkLabels) {
+          if (Math.abs(prev.x - lx) < 72 && Math.abs(prev.y - ly) < 14) {
+            ly = prev.y - 14;
+          }
+        }
+        placedMarkLabels.push({ x: lx, y: ly });
+      }
+      add(text({ x: q.x + 8, y: ly }, label));
     }
   }
 
@@ -855,7 +894,9 @@ export function renderBdp3dView(svg, path, options = {}) {
       if (state) items.push({ kind: "aircraft", number: entry.number, label: entry.number ? `#${entry.number}` : "Aircraft", q: P(state) });
       const b = tt === null ? null : bombAt(entry.path, tt);
       if (b) items.push({ kind: "bomb", number: entry.number, label: `${entry.number ? `#${entry.number} ` : ""}Bomb`, q: P(b) });
-      const fixed = [...bdp3dApproachMarks(entry.path.approach ?? []), [entry.path.target, "Target"], [entry.path.samples[0], "Roll-in"], [entry.path.trackPoint, "Track Point"], [entry.path.release, "Release"], [entry.path.aim, "Aim-off"]];
+      const fixed = Array.isArray(entry.path.keyReferencePoints)
+        ? [...bdp3dApproachMarks(entry.path.approach ?? []), [entry.path.target, "Target"], ...entry.path.keyReferencePoints.map((kp) => [kp, kp.label]), [entry.path.aim, "Aim-off"]]
+        : [...bdp3dApproachMarks(entry.path.approach ?? []), [entry.path.target, "Target"], [entry.path.samples[0], "Roll-in"], [entry.path.trackPoint, "Track Point"], [entry.path.release, "Release"], [entry.path.aim, "Aim-off"]];
       for (const [point, name] of fixed) if (point) items.push({ kind: "point", number: entry.number, label: `${entry.number && fleet.length ? `#${entry.number} ` : ""}${name}`, q: P(point) });
     }
     let best = null;

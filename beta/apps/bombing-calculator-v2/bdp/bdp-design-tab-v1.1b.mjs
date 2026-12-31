@@ -16,7 +16,10 @@ import {
   buildBdpFlightPathV1_1b,
   toOffset3dPathV1_1b,
 } from "../../../AG/bombing/bomb-delivery-planner/view/bdp-flight-path-v1.1b.mjs";
-import { renderBdpProfileViewV1_1b } from "../../../AG/bombing/bomb-delivery-planner/view/bdp-profile-view-v1.1b.mjs";
+import {
+  renderBdpOverlapProfileViewV1_1b,
+  renderBdpProfileViewV1_1b,
+} from "../../../AG/bombing/bomb-delivery-planner/view/bdp-profile-view-v1.1b.mjs";
 import { installSvgLegend } from "../../../common/diagram/svg-legend-v1.1.mjs?v=1.1";
 import { formatDeg, formatFt, formatNm, formatSec } from "../../../common/ui/display-precision-v1.1.mjs?v=1.1";
 import { AIRCRAFT_COLORS } from "../shared/flight-ui-v1.1.mjs?v=1.1";
@@ -27,9 +30,11 @@ import { buildComparisonTableModel, CONDITION_NUMBERS } from "./bdp-condition-ad
 //
 // 1) BDP 3D View: real F-16 3D shaded mesh, bomb outline, 1 s bank lines, fragment dome, double-click focus,
 //    0.5 s hold-pan, pinch/wheel zoom, Aircraft size, Bank line, Offset legend box + Design presets
-//    (Slant / Top / Side, #1-#4 Overlap, Start/End point clip, Simultaneous / Sequential Play).
+//    (Slant / Top / Side, #1-#4 Overlap, Start/End point clip, Simultaneous / Sequential Play)
+//    + thin vertical dashed key-point reference drop lines.
 // 2) 2D Profile Variables Comparison Table (#1-#4 highlight toggles, conditional Mode col, mobile sticky through #).
-// 3) 2D Profiles (#1-#4) with Offset .diagram-legend-box under every drawing.
+// 3) 2D Profiles: SEM checkbox (default Off; SEM + halved F-16 when checked), Overlap 2D Profile first (synced with 3D #1-#4),
+//    followed by individual #1-#4 2D Profiles with Offset .diagram-legend-box under every drawing.
 // 4) Loft / DTOS Angle Designer (Option B: Max Range / Min Exposure + Apply to #n).
 
 const ALL_START_CHOICES = [
@@ -90,6 +95,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     refEventTimes: null,
     overlapSelected: new Set([1, 2, 3, 4]),
     tableSelected: new Set([1, 2, 3, 4]),
+    showProfileSem: false,
     startEvent: BDP_DESIGN_EVENTS.ROLL_IN_MINUS_3,
     endEvent: BDP_DESIGN_EVENTS.LATEST,
     playMode: "SIMULTANEOUS",
@@ -202,8 +208,15 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
       </details>
 
       <details class="input-panel" open data-design-panel="profiles">
-        <summary>2D Profiles (#1–#4)</summary>
+        <summary>2D Profiles (Overlap · #1–#4)</summary>
         <div class="input-panel-body">
+          <div class="design-profiles-toolbar">
+            <label class="design-sem-check" title="체크 시 2D 프로파일에 SEM 기동과 끝단 F-16 표시">
+              <input type="checkbox" data-2d-sem> SEM
+            </label>
+            <span class="diagram-control-label">Overlap</span>
+            ${CONDITION_NUMBERS.map((n) => `<button class="capture-button view-toggle design-cond-pill" type="button" style="--aircraft-color:${AIRCRAFT_COLORS[n]}" data-2d-overlap-cond="${n}" aria-pressed="true">#${n}</button>`).join("")}
+          </div>
           <div class="design-profiles-grid" data-profiles-host></div>
         </div>
       </details>
@@ -246,6 +259,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
   const playOutput = host.querySelector("[data-play-output]");
   const keypointsHost = host.querySelector("[data-3d-keypoints]");
   const tableHost = host.querySelector("[data-compare-table-host]");
+  const sem2dCheckbox = host.querySelector("[data-2d-sem]");
   const profilesHost = host.querySelector("[data-profiles-host]");
   const designerCondSel = host.querySelector("[data-designer-cond]");
   const designerTargetWrap = host.querySelector("[data-designer-target-wrap]");
@@ -588,10 +602,58 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
 
   function renderProfiles() {
     const appState = getState();
+    const overlapNums = activeNumbers(state.overlapSelected);
     const nums = activeNumbers(state.tableSelected);
     profilesHost.replaceChildren();
+
+    // 1) Overlap 2D Profile — always first in the 2D profile series, synced with 3D #1-#4 selection.
+    const overlapCard = document.createElement("div");
+    overlapCard.className = "design-profile-item design-profile-overlap";
+    overlapCard.dataset.designProfile = "overlap";
+    const overlapEntries = [];
+    for (const n of overlapNums) {
+      const cond = appState.conditions[n];
+      if (!cond?.solved?.ok) continue;
+      const mode = cond.input.deliveryMode;
+      overlapEntries.push({
+        number: n,
+        mode,
+        modeLabel: DELIVERY_MODE_LABELS[mode] ?? mode,
+        color: AIRCRAFT_COLORS[n],
+        result: cond.solved.result,
+      });
+    }
+    const chipsHtml = overlapNums.length
+      ? overlapNums.map((n) => `<span class="cond-chip" style="--aircraft-color:${AIRCRAFT_COLORS[n]};margin-right:4px">#${n}</span>`).join("")
+      : `<span class="flight-draft-note" style="margin-left:4px">선택 없음</span>`;
+    overlapCard.innerHTML = `
+      <div class="design-profile-head">
+        <span><strong>2D Profile Overlap</strong> <span style="margin-left:6px">${chipsHtml}</span></span>
+        <span class="status ${overlapEntries.length ? "ok" : "warn"}">${state.showProfileSem ? "SEM On" : "SEM Off"}</span>
+      </div>
+    `;
+    const ovShell = document.createElement("div");
+    ovShell.className = "design-profile-canvas";
+    const ovSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const ovRendered = renderBdpOverlapProfileViewV1_1b(ovSvg, overlapEntries, {
+      showSem: state.showProfileSem,
+      viewportWidth: window.innerWidth,
+    });
+    ovShell.append(ovSvg);
+    const ovLegSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    ovLegSvg.classList.add("diagram-legend-box");
+    ovLegSvg.setAttribute("role", "img");
+    ovLegSvg.setAttribute("aria-label", "2D Profile Overlap legend");
+    overlapCard.append(ovShell, ovLegSvg);
+    setLegend(ovLegSvg, ovRendered?.legend ?? [], ovRendered?.legendNotes ?? [], ovRendered?.legendColumns ?? 2);
+    profilesHost.append(overlapCard);
+
+    // 2) Individual #1-#4 2D Profiles (keep existing phase-color styling; honor SEM checkbox)
     if (!nums.length) {
-      profilesHost.innerHTML = `<p class="flight-draft-note">표시할 조건을 선택하세요.</p>`;
+      const note = document.createElement("p");
+      note.className = "flight-draft-note";
+      note.textContent = "개별 프로파일로 표시할 조건을 선택하세요.";
+      profilesHost.append(note);
       return;
     }
     for (const n of nums) {
@@ -599,6 +661,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
       const color = AIRCRAFT_COLORS[n];
       const card = document.createElement("div");
       card.className = "design-profile-item";
+      card.dataset.designProfile = String(n);
       card.style.setProperty("--aircraft-color", color);
       const modeLabel = DELIVERY_MODE_LABELS[cond.input.deliveryMode] ?? cond.input.deliveryMode;
       const statusClass = cond.solved?.ok ? (cond.solved.status === "WARNING" ? "warn" : "ok") : "bad";
@@ -620,6 +683,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         const rendered = renderBdpProfileViewV1_1b(svg, cond.solved.result, {
           aircraftNumber: n,
+          showSem: state.showProfileSem,
           viewportWidth: window.innerWidth,
         });
         shell.append(svg);
@@ -739,6 +803,12 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
       btn.hidden = n > count;
       btn.setAttribute("aria-pressed", String(state.overlapSelected.has(n)));
     });
+    host.querySelectorAll("[data-2d-overlap-cond]").forEach((btn) => {
+      const n = Number(btn.dataset["2dOverlapCond"]);
+      btn.hidden = n > count;
+      btn.setAttribute("aria-pressed", String(state.overlapSelected.has(n)));
+    });
+    if (sem2dCheckbox) sem2dCheckbox.checked = Boolean(state.showProfileSem);
     host.querySelectorAll("[data-table-cond]").forEach((btn) => {
       const n = Number(btn.dataset.tableCond);
       btn.hidden = n > count;
@@ -933,14 +1003,29 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
     render3dOnly();
   });
 
+  function toggleOverlapCondition(n) {
+    if (state.overlapSelected.has(n)) state.overlapSelected.delete(n);
+    else state.overlapSelected.add(n);
+    syncConditionButtons();
+    render3dOnly();
+    renderProfiles();
+  }
+
   host.querySelectorAll("[data-3d-cond]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const n = Number(btn.dataset["3dCond"]);
-      if (state.overlapSelected.has(n)) state.overlapSelected.delete(n);
-      else state.overlapSelected.add(n);
-      syncConditionButtons();
-      render3dOnly();
+      toggleOverlapCondition(Number(btn.dataset["3dCond"]));
     });
+  });
+
+  host.querySelectorAll("[data-2d-overlap-cond]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      toggleOverlapCondition(Number(btn.dataset["2dOverlapCond"]));
+    });
+  });
+
+  sem2dCheckbox?.addEventListener("change", () => {
+    state.showProfileSem = Boolean(sem2dCheckbox.checked);
+    renderProfiles();
   });
 
   host.querySelectorAll("[data-table-cond]").forEach((btn) => {
@@ -1080,6 +1165,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
         playMode: state.playMode,
         overlapSelected: [...state.overlapSelected],
         tableSelected: [...state.tableSelected],
+        showProfileSem: Boolean(state.showProfileSem),
       };
     },
     restoreState(saved) {
@@ -1093,6 +1179,7 @@ export function mountBdpDesignTab({ host, getState, onApplyRecommendedAngle }) {
       if (saved.playMode === "SIMULTANEOUS" || saved.playMode === "SEQUENTIAL") state.playMode = saved.playMode;
       if (Array.isArray(saved.overlapSelected)) state.overlapSelected = new Set(saved.overlapSelected);
       if (Array.isArray(saved.tableSelected)) state.tableSelected = new Set(saved.tableSelected);
+      if (typeof saved.showProfileSem === "boolean") state.showProfileSem = saved.showProfileSem;
       host.querySelectorAll("[data-3d-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset["3dView"] === state.viewMode)));
       host.querySelectorAll("[data-play-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.playMode === state.playMode)));
       refresh();

@@ -61,7 +61,7 @@ export { bdpProfileTitle };
 
 // Orthographic side projection of the approved 3D F-16 mesh (BDP_F16_MESH_V0_1) for 2D Profile endpoints.
 // Fuselage belly (z = -0.89 m) to vertical stabilizer top (z = +3.01 m) = 3.90 m; scaled uniformly so
-// belly-to-fin height equals ~1.5x the profile label font size.
+// belly-to-fin height equals ~0.75x the profile label font size (owner 2026-12-31, halved from 1.5x).
 const F16_SIDE_BELLY_TO_FIN_M = 3.90;
 const F16_SIDE_PATHS = (() => {
   const norm3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
@@ -112,7 +112,7 @@ const F16_SIDE_PATHS = (() => {
  * Append the 3D F-16 mesh side projection at the final endpoint of a 2D Profile path.
  * Automatically faces left when the path tangent moves right-to-left (dx < 0) so the canopy and vertical fin stay upright.
  */
-export function appendF16SideProfile(root, { x, y, dx = 1, dy = 0, fontSizePx = 12, heightRatio = 1.5, role = "profile-end-f16" } = {}) {
+export function appendF16SideProfile(root, { x, y, dx = 1, dy = 0, fontSizePx = 12, heightRatio = 0.75, role = "profile-end-f16" } = {}) {
   if (!root || !Number.isFinite(x) || !Number.isFinite(y)) return null;
   const dist = Math.hypot(dx, dy);
   const ux = dist > 1e-6 ? dx : 1;
@@ -120,12 +120,12 @@ export function appendF16SideProfile(root, { x, y, dx = 1, dy = 0, fontSizePx = 
   const facing = ux < -1e-6 ? -1 : 1;
   const angleRad = facing === 1 ? Math.atan2(uy, ux) : Math.atan2(-uy, -ux);
   const angleDeg = (angleRad * 180) / Math.PI;
-  const heightPx = Math.max(8, (Number(fontSizePx) || 12) * heightRatio);
+  const heightPx = Math.max(4, (Number(fontSizePx) || 12) * heightRatio);
   const scale = heightPx / F16_SIDE_BELLY_TO_FIN_M;
   const group = svgNode("g", {
     "data-profile-role": role,
     "data-f16-facing": facing === 1 ? "right" : "left",
-    "data-f16-height-px": heightPx.toFixed(1),
+    "data-f16-height-px": heightPx.toFixed(2),
     transform: `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${angleDeg.toFixed(2)}) scale(${scale.toFixed(4)})`,
   });
   for (const run of (facing === 1 ? F16_SIDE_PATHS.right : F16_SIDE_PATHS.left)) {
@@ -393,19 +393,19 @@ export function renderBdpProfileView(svg, result, options = {}) {
   if (aimOff) root.append(svgNode("circle", { cx: aimOff.x, cy: aimOff.y, r: 5, fill: "#ffffff", stroke: C.impact, "stroke-width": 2 }));
   if (aircraftAt) root.append(svgNode("circle", { cx: aircraftAt.x, cy: aircraftAt.y, r: 7, fill: "#ffffff", stroke: C.flightPath, "stroke-width": 3, "data-profile-role": "aircraft-now" }));
 
-  // Attach F-16 3D side projection at the final endpoint of the 2D profile aircraft path (belly-to-fin ≈ 1.5× label font size).
+  // Attach F-16 3D side projection at the end of the SEM maneuver only when SEM is drawn (height = 0.75× label font size).
   const profileEnd = semPoints.length >= 2
     ? lastSegmentTangent(semPoints.map(([x, y]) => ({ x, y })))
-    : { x: release.x, y: release.y, dx: release.x - track.x, dy: release.y - track.y };
+    : null;
   const f16FontSizePx = 14 * textScale;
   if (profileEnd) {
-    appendF16SideProfile(root, { ...profileEnd, fontSizePx: f16FontSizePx, heightRatio: 1.5 });
+    appendF16SideProfile(root, { ...profileEnd, fontSizePx: f16FontSizePx, heightRatio: 0.75 });
   }
 
   // Labels: on their element, or joined to it by a leader (Common smart labels).
   const labels = createSmartLabelLayout(root, { width: WIDTH, height: HEIGHT, labelPad: 8, pathPad: 5, charWidthEm: 0.64 });
   [track, release, target].forEach((point) => labels.reservePoint(point, 9));
-  if (profileEnd) labels.reservePoint(profileEnd, f16FontSizePx * 0.9);
+  if (profileEnd) labels.reservePoint(profileEnd, f16FontSizePx * 0.5);
   if (aimOff) labels.reservePoint(aimOff, 8);
   labels.reserveSegment(track, release, 5);
   if (aimOff) labels.reserveSegment(release, aimOff, 4);

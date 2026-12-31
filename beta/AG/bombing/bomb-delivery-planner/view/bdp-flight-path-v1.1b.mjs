@@ -273,6 +273,7 @@ export function buildBdpFlightPathV1_1b(result, { rollDirection = "RIGHT" } = {}
     if (deliveryMode === "DTOS") {
       tTrackPoint = tCursor;
       const trackAgl = (pub.trackPointAltitudeMslFt ?? pub.resolvedInitialAltitudeMslFt) - elevation;
+      const pupAglTarget = (pub.pupAltitudeMslFt ?? result.diveTrack?.endAltitudeMslFt ?? pub.trackPointAltitudeMslFt) - elevation;
       markers.push({ key: "track", label: "Track Point", x: 0, y: -groundRangeFt, z: trackAgl });
       const dtSamples = result.diveTrack?.samples ?? [];
       if (dtSamples.length >= 2) {
@@ -293,19 +294,45 @@ export function buildBdpFlightPathV1_1b(result, { rollDirection = "RIGHT" } = {}
           });
         });
         tCursor += dtSamples[dtSamples.length - 1].timeSec;
-      } else if (samples.length === 0) {
-        samples.push({
-          t: tCursor,
-          x: 0,
-          y: -groundRangeFt,
-          z: trackAgl,
-          headingDeg: 0,
-          fpaDeg: -(input.diveAngleDeg ?? 0),
-          bankDeg: 0,
-          loadFactor: 1,
-          kcas: pub.pupSpeedKcas ?? pub.resolvedInitialSpeedKcas,
-          phase: "tracking",
-        });
+      } else {
+        const trackSec = Math.max(0, result.diveTrack?.timeSec ?? pub.trackingTimeSec ?? 0);
+        const startKcas = samples.length
+          ? samples[samples.length - 1].kcas
+          : (result.diveTrack?.startTasKt ? tasToCas(result.diveTrack.startTasKt, trackAgl + elevation) : (pub.resolvedInitialSpeedKcas ?? 400));
+        const endKcas = result.diveTrack?.endKcas ?? pub.pupSpeedKcas ?? startKcas;
+        if (trackSec > 1e-4) {
+          const steps = Math.max(4, Math.ceil(trackSec / 0.25));
+          for (let i = 0; i <= steps; i += 1) {
+            if (i === 0 && samples.length > 0) continue;
+            const frac = i / steps;
+            samples.push({
+              t: tCursor + trackSec * frac,
+              x: 0,
+              y: -groundRangeFt + (-loftDistFt - (-groundRangeFt)) * frac,
+              z: trackAgl + (pupAglTarget - trackAgl) * frac,
+              headingDeg: 0,
+              fpaDeg: -(input.diveAngleDeg ?? 0),
+              bankDeg: 0,
+              loadFactor: Math.cos((input.diveAngleDeg ?? 0) * DEG),
+              kcas: startKcas + (endKcas - startKcas) * frac,
+              phase: "tracking",
+            });
+          }
+          tCursor += trackSec;
+        } else if (samples.length === 0) {
+          samples.push({
+            t: tCursor,
+            x: 0,
+            y: -groundRangeFt,
+            z: trackAgl,
+            headingDeg: 0,
+            fpaDeg: -(input.diveAngleDeg ?? 0),
+            bankDeg: 0,
+            loadFactor: 1,
+            kcas: endKcas,
+            phase: "tracking",
+          });
+        }
       }
     }
 
@@ -667,6 +694,56 @@ export function toOffset3dPathV1_1b(pathV11b, {
   const startT = timeOffsetSec;
   const endT = timeOffsetSec + win.spanSec;
 
+  // Key reference points inside [win.startSec, win.endSec] for thin vertical dashed drop lines in Design 3D view.
+  const keyReferencePoints = [];
+  const inWindow = (rawT) => Number.isFinite(rawT) && rawT >= win.startSec - 0.05 && rawT <= win.endSec + 0.05;
+  const addRefPoint = (key, label, pt, color) => {
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y) || !Number.isFinite(pt.z) || pt.z <= 1) return;
+    const dup = keyReferencePoints.some((q) => Math.hypot(q.x - pt.x, q.y - pt.y, q.z - pt.z) < 60);
+    if (dup) return;
+    keyReferencePoints.push({ key, label, x: pt.x, y: pt.y, z: pt.z, color });
+  };
+  const hasRollIn = pathV11b.samples.some((s) => s.phase === "roll-in");
+  if (hasRollIn && inWindow(pathV11b.events.rollIn)) {
+    addRefPoint("rollIn", "Roll-in", aircraftStateAtV1_1b(pathV11b, pathV11b.events.rollIn), "#c247c2");
+  }
+  if ((pathV11b.deliveryMode === "DIVE" || pathV11b.deliveryMode === "DTOS") && inWindow(pathV11b.events.trackPoint)) {
+    addRefPoint("track", "Track", aircraftStateAtV1_1b(pathV11b, pathV11b.events.trackPoint), "#176dac");
+  }
+  if ((pathV11b.deliveryMode === "LOFT" || pathV11b.deliveryMode === "DTOS") && inWindow(pathV11b.events.loftOrTossPoint)) {
+    const isDtoss = pathV11b.deliveryMode === "DTOS";
+    addRefPoint(
+      isDtoss ? "toss" : "loft",
+      isDtoss ? "Toss Pt" : "Loft Pt",
+      aircraftStateAtV1_1b(pathV11b, pathV11b.events.loftOrTossPoint),
+      "#c9a227",
+    );
+  }
+  if (pathV11b.events.pullUpBottom != null && inWindow(pathV11b.events.pullUpBottom)) {
+    addRefPoint("pullUpBottom", "Pull-Up Bot", aircraftStateAtV1_1b(pathV11b, pathV11b.events.pullUpBottom), "#b45309");
+  }
+  if (inWindow(relT)) {
+    addRefPoint("release", "Release", relState, "#087b4c");
+  }
+  const bombApexMarker = pathV11b.markers?.find((m) => m.key === "bomb-apex");
+  const bombApexRawT = relT + (result?.bomb?.apex?.timeSec ?? 0);
+  if (bombApexMarker && inWindow(bombApexRawT)) {
+    addRefPoint("bombApex", "Bomb Apex", bombApexMarker, "#087b4c");
+  }
+  const acApexMarker = pathV11b.markers?.find((m) => m.key === "aircraft-apex");
+  const acApexRawT = relT + (result?.sem?.aircraftApex?.timeSec ?? 0);
+  if (acApexMarker && inWindow(acApexRawT)) {
+    addRefPoint("aircraftApex", acApexMarker.label, acApexMarker, "#7048b6");
+  }
+  if (
+    pathV11b.deliveryMode !== "LEVEL"
+    && Number.isFinite(pathV11b.events.SEM)
+    && pathV11b.events.SEM > relT + 0.05
+    && inWindow(pathV11b.events.SEM)
+  ) {
+    addRefPoint("semEnd", "SEM End", aircraftStateAtV1_1b(pathV11b, pathV11b.events.SEM), "#7048b6");
+  }
+
   return {
     deliveryMode: pathV11b.deliveryMode,
     rollDirection: pathV11b.rollDirection,
@@ -682,6 +759,7 @@ export function toOffset3dPathV1_1b(pathV11b, {
     releaseT: shift(relT),
     fragment,
     sem: pub?.sem ?? result?.sem ?? null,
+    keyReferencePoints,
     startT,
     endT,
     window: win,

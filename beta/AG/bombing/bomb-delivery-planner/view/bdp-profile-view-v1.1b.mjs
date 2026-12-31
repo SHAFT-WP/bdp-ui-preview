@@ -129,22 +129,24 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
   const p = result.public;
   const input = result.canonicalInputs;
   const mode = p.deliveryMode ?? result.deliveryMode ?? (input.diveAngleDeg === 0 ? "LEVEL" : "DIVE");
+  const showSem = options.showSem === true;
   const metrics = buildProfileBottomMetricsV1_1b(result);
 
   if (mode === "DIVE") {
-    const out = renderBdpProfileView(svg, result, { layout: "OFFSET", semDetail: true, bombDashed: true, ...options });
+    const out = renderBdpProfileView(svg, result, { layout: "OFFSET", bombDashed: true, ...options, semDetail: options.semDetail ?? showSem });
     return { ...out, metrics };
   }
 
   const elevation = input.targetElevationMslFt ?? 0;
   const accent = options.color ?? C.flightPath;
 
-  // Build world-coordinate (xFt from start -> Target at groundRangeFt, zFt = AGL) series
+  // Build world-coordinate (xFt from start -> Target at targetXFt, zFt = AGL) series
   const groundRangeFt = (p.groundRangeNm ?? p.loftDistanceNm ?? p.bombRangeNm) * FT_PER_NM;
   const trackDownFt = mode === "DTOS" ? (p.trackingDownRangeNm ?? 0) * FT_PER_NM : 0;
   const pullUpPts = [];
   const bombPts = [];
   const semPts = [];
+  let targetXFt = groundRangeFt;
 
   if (mode === "LOFT" || mode === "DTOS") {
     const pullSamples = result.visualization?.pullUpTrajectorySamples ?? result.pullUp?.samples ?? [];
@@ -156,25 +158,29 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
     for (const b of rawBomb) {
       bombPts.push({ xFt: relX + b.xFt, zFt: Math.max(0, b.altitudeAglFt ?? (b.altitudeMslFt - elevation)) });
     }
-    const semSamples = result.visualization?.semPathSamples ?? result.sem?.samples ?? [];
-    const conceptCut = result.sem?.conceptSemEndTimeSec ?? ((result.sem?.semEnd?.timeSec ?? 8) + 3);
-    for (const s of semSamples) {
-      if (s.timeSec > conceptCut + 0.05) break;
-      semPts.push({ xFt: relX + s.downRangeFt, zFt: Math.max(0, s.altitudeAglFt ?? (s.altitudeMslFt - elevation)) });
+    if (showSem) {
+      const semSamples = result.visualization?.semPathSamples ?? result.sem?.samples ?? [];
+      const conceptCut = result.sem?.conceptSemEndTimeSec ?? ((result.sem?.semEnd?.timeSec ?? 8) + 3);
+      for (const s of semSamples) {
+        if (s.timeSec > conceptCut + 0.05) break;
+        semPts.push({ xFt: relX + s.downRangeFt, zFt: Math.max(0, s.altitudeAglFt ?? (s.altitudeMslFt - elevation)) });
+      }
     }
   } else {
-    // LEVEL
+    // LEVEL: ensure a visible horizontal lead-in before Release
     const relAgl = p.effectiveReleaseAltitudeMslFt - elevation;
-    pullUpPts.push({ xFt: 0, zFt: relAgl }, { xFt: Math.max(0, groundRangeFt - p.bombRangeNm * FT_PER_NM), zFt: relAgl });
-    const relX = pullUpPts[pullUpPts.length - 1].xFt;
     const bombFt = p.bombRangeNm * FT_PER_NM;
+    const leadFt = Math.max(groundRangeFt - bombFt, Math.min(3000, bombFt * 0.22));
+    pullUpPts.push({ xFt: 0, zFt: relAgl }, { xFt: leadFt, zFt: relAgl });
+    const relX = leadFt;
+    targetXFt = leadFt + bombFt;
     for (let i = 0; i <= 24; i += 1) {
       const f = i / 24;
       bombPts.push({ xFt: relX + bombFt * f, zFt: Math.max(0, relAgl * (1 - f * f)) });
     }
   }
 
-  let xMaxFt = Math.max(groundRangeFt, 1000);
+  let xMaxFt = Math.max(targetXFt, 1000);
   let yMaxFt = Math.max(p.resolvedInitialAltitudeMslFt - elevation, p.effectiveReleaseAltitudeMslFt - elevation, 1000);
   for (const pt of [...pullUpPts, ...bombPts, ...semPts]) {
     if (pt.xFt > xMaxFt) xMaxFt = pt.xFt;
@@ -229,17 +235,17 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
     drawDot(root, xs(0), ys(trackAgl), "#0284c7", `Track ${formatFt(p.trackPointAltitudeMslFt)} ft`, -12, "start");
   }
 
-  // Pull-up segment
-  drawPath(root, pullUpPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) })), {
+  // Pull-up / Level segment
+  const pullScreenPts = pullUpPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) }));
+  drawPath(root, pullScreenPts, {
     stroke: accent, "stroke-width": 3.2, "stroke-linecap": "round",
   });
 
-  // SEM egress projection
-  const pullScreenPts = pullUpPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) }));
+  // SEM egress projection (only when SEM option is enabled)
   const semScreenPts = semPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) }));
-  if (semScreenPts.length >= 2) {
+  if (showSem && semScreenPts.length >= 2) {
     drawPath(root, semScreenPts, {
-      stroke: C.verticalTracking, "stroke-width": 2.4, "stroke-dasharray": "6 4", "stroke-linecap": "round",
+      stroke: C.verticalTracking, "stroke-width": 2.4, "stroke-dasharray": "6 4", "stroke-linecap": "round", "data-profile-role": "sem-path",
     });
   }
 
@@ -248,22 +254,24 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
     stroke: C.bomb, "stroke-width": 2.6, "stroke-dasharray": "6 5", "stroke-linecap": "round",
   });
 
-  // Attach F-16 3D side projection at the final endpoint of the 2D profile aircraft path (belly-to-fin ≈ 1.5× label font size).
-  const activeAcPts = semScreenPts.length >= 2 ? semScreenPts : pullScreenPts;
-  if (activeAcPts.length >= 1) {
-    const end = activeAcPts[activeAcPts.length - 1];
-    let dx = 1;
-    let dy = 0;
-    for (let i = activeAcPts.length - 2; i >= 0; i -= 1) {
-      const ddx = end.x - activeAcPts[i].x;
-      const ddy = end.y - activeAcPts[i].y;
-      if (Math.hypot(ddx, ddy) >= 0.5) { dx = ddx; dy = ddy; break; }
+  // Attach half-size (0.75× label font height) F-16 3D side view at maneuver end ONLY when SEM is checked (owner 2026-12-31).
+  if (showSem) {
+    const activeAcPts = semScreenPts.length >= 2 ? semScreenPts : pullScreenPts;
+    if (activeAcPts.length >= 1) {
+      const end = activeAcPts[activeAcPts.length - 1];
+      let dx = 1;
+      let dy = 0;
+      for (let i = activeAcPts.length - 2; i >= 0; i -= 1) {
+        const ddx = end.x - activeAcPts[i].x;
+        const ddy = end.y - activeAcPts[i].y;
+        if (Math.hypot(ddx, ddy) >= 0.5) { dx = ddx; dy = ddy; break; }
+      }
+      appendF16SideProfile(root, { x: end.x, y: end.y, dx, dy, fontSizePx: 11.5, heightRatio: 0.75 });
     }
-    appendF16SideProfile(root, { x: end.x, y: end.y, dx, dy, fontSizePx: 11.5, heightRatio: 1.5 });
   }
 
   // Target marker
-  const tgtX = xs(groundRangeFt);
+  const tgtX = xs(targetXFt);
   root.append(svgNode("circle", { cx: tgtX, cy: groundY, r: 5.5, fill: "#dc2626", stroke: "#ffffff", "stroke-width": 1.6 }));
   appendText(root, tgtX, groundY - 12, "Target", { anchor: "middle", size: 11.5, weight: 800, color: "#dc2626" });
 
@@ -284,7 +292,7 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
       const by = ys(result.bomb.apex.altitudeAglFt);
       drawDot(root, bx, by, C.bomb, `Bomb Apex ${formatFt(p.bombApexAltitudeMslFt)}`, -11, "middle");
     }
-    if (result.sem?.aircraftApex && relPt) {
+    if (showSem && result.sem?.aircraftApex && relPt) {
       const ax = xs(relPt.xFt + result.sem.aircraftApex.downRangeNm * FT_PER_NM);
       const ay = ys(result.sem.aircraftApex.altitudeAglFt);
       const apexName = mode === "DTOS" ? "Toss Apex" : "Loft Apex";
@@ -292,7 +300,7 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
     }
   } else {
     const relPt = pullUpPts[pullUpPts.length - 1];
-    if (relPt) drawDot(root, xs(relPt.xFt), ys(relPt.zFt), accent, `Rel ${formatFt(p.effectiveReleaseAltitudeMslFt)}`, -18, "start");
+    if (relPt) drawDot(root, xs(relPt.xFt), ys(relPt.zFt), accent, `Rel ${formatFt(p.effectiveReleaseAltitudeMslFt)}`, -18, "middle");
   }
 
   // Bottom chained ground dimensions
@@ -309,19 +317,340 @@ export function renderBdpProfileViewV1_1b(svg, result, options = {}) {
     appendHorizontalDimension(root, { x1: relX, x2: tgtX, y: lane1Y, title: `Bomb ${formatNm(p.bombRangeNm)} NM`, color: C.bomb, titleSize: 10.5 });
     appendHorizontalDimension(root, { x1: xs(0), x2: tgtX, y: lane2Y, title: `MAP ${formatNm(p.groundRangeNm)} NM · Toss Dist ${formatNm(p.tossDistanceNm)} NM · Min Target Range (S) ${formatNm(p.minTargetRangeSlantNm)} NM`, color: "#0f172a", titleSize: 11 });
   } else {
-    appendHorizontalDimension(root, { x1: xs(0), x2: tgtX, y: lane1Y, title: `Bomb Range ${formatNm(p.bombRangeNm)} NM`, color: C.bomb, titleSize: 11.5 });
+    const relX = pullUpPts.length ? xs(pullUpPts[pullUpPts.length - 1].xFt) : PLOT_LEFT;
+    appendHorizontalDimension(root, { x1: relX, x2: tgtX, y: lane1Y, title: `Bomb Range ${formatNm(p.bombRangeNm)} NM`, color: C.bomb, titleSize: 11.5 });
   }
 
   const legend = [
     ...(mode === "DTOS" ? [{ label: "Dive Tracking", color: "#0284c7" }] : []),
     { label: mode === "LEVEL" ? "Level Path" : "Pull-up / Delivery", color: accent },
     { label: "Bomb trajectory", color: C.bomb, dashed: true },
-    ...(semPts.length >= 2 ? [{ label: "SEM egress", color: C.verticalTracking, dashed: true }] : []),
+    ...(showSem && semPts.length >= 2 ? [{ label: "SEM egress", color: C.verticalTracking, dashed: true }] : []),
   ];
   const legendNotes = [
     ...metrics.left.map((it) => `${it.label}: ${it.value}`),
     ...metrics.right.map((it) => `${it.label}: ${it.value}`),
   ];
 
-  return { mode, metrics, legend, legendNotes, legendColumns: 2 };
+  return { mode, showSem, metrics, legend, legendNotes, legendColumns: 2 };
+}
+
+function extractTargetAlignedProfile(entry, showSem) {
+  const result = entry.result;
+  const p = result.public;
+  const input = result.canonicalInputs;
+  const mode = p.deliveryMode ?? result.deliveryMode ?? (input.diveAngleDeg === 0 ? "LEVEL" : "DIVE");
+  const elevation = input.targetElevationMslFt ?? 0;
+
+  const deliveryPts = [];
+  const bombPts = [];
+  const semPts = [];
+  const stations = [];
+  let releasePt = null;
+
+  if (mode === "DIVE") {
+    const groundRangeFt = (p.groundRangeNm ?? p.bombRangeNm) * FT_PER_NM;
+    const downRangeFt = (p.downRangeTravelNm ?? 0) * FT_PER_NM;
+    const relX = -groundRangeFt + downRangeFt;
+    const trackPt = { xFt: -groundRangeFt, zFt: p.trackPointAltitudeMslFt - elevation };
+    releasePt = { xFt: relX, zFt: p.effectiveReleaseAltitudeMslFt - elevation };
+    deliveryPts.push(trackPt, releasePt);
+    stations.push({ ...trackPt, kind: "track" });
+    const rawBomb = result.visualization?.bombTrajectorySamples ?? [];
+    for (const s of rawBomb) {
+      bombPts.push({ xFt: relX + s.downRangeNm * FT_PER_NM, zFt: Math.max(0, s.altitudeAglFt) });
+    }
+    if (showSem && (input.diveAngleDeg ?? 0) > 10) {
+      const rawSem = result.visualization?.semPathSamples ?? [];
+      const fragment = p.fragment;
+      const levelOff = rawSem.filter((s) => s.phase === "pull").at(-1) ?? null;
+      const semLimitFromTrack = fragment
+        ? Math.max(groundRangeFt + fragment.radiusFt * 1.15, levelOff ? downRangeFt + levelOff.downRangeNm * FT_PER_NM : 0)
+        : Infinity;
+      const semLimitX = semLimitFromTrack - groundRangeFt;
+      for (let i = 0; i < rawSem.length; i += 1) {
+        const xFt = relX + rawSem[i].downRangeNm * FT_PER_NM;
+        const zFt = Math.max(0, rawSem[i].altitudeAglFt);
+        if (xFt <= semLimitX) {
+          semPts.push({ xFt, zFt });
+          continue;
+        }
+        if (i > 0) {
+          const prev = rawSem[i - 1];
+          const px = relX + prev.downRangeNm * FT_PER_NM;
+          const pz = Math.max(0, prev.altitudeAglFt);
+          const k = Math.abs(xFt - px) > 1e-6 ? (semLimitX - px) / (xFt - px) : 0;
+          semPts.push({ xFt: semLimitX, zFt: pz + (zFt - pz) * k });
+        }
+        break;
+      }
+    }
+  } else if (mode === "LOFT" || mode === "DTOS") {
+    const groundRangeFt = (p.groundRangeNm ?? p.loftDistanceNm) * FT_PER_NM;
+    const trackDownFt = mode === "DTOS" ? (p.trackingDownRangeNm ?? 0) * FT_PER_NM : 0;
+    if (mode === "DTOS") {
+      const trackPt = { xFt: -groundRangeFt, zFt: p.trackPointAltitudeMslFt - elevation };
+      deliveryPts.push(trackPt);
+      stations.push({ ...trackPt, kind: "track" });
+    }
+    const pupPt = { xFt: -groundRangeFt + trackDownFt, zFt: p.pupAltitudeMslFt - elevation };
+    stations.push({ ...pupPt, kind: mode === "DTOS" ? "toss" : "loft" });
+    const pullSamples = result.visualization?.pullUpTrajectorySamples ?? result.pullUp?.samples ?? [];
+    for (const s of pullSamples) {
+      deliveryPts.push({ xFt: -groundRangeFt + trackDownFt + s.groundFt, zFt: s.altitudeAglFt ?? (s.altitudeMslFt - elevation) });
+    }
+    if (!pullSamples.length) deliveryPts.push(pupPt);
+    releasePt = deliveryPts[deliveryPts.length - 1];
+    const relX = releasePt.xFt;
+    const rawBomb = result.visualization?.bombTrajectorySamples ?? result.bomb?.samples ?? [];
+    for (const b of rawBomb) {
+      bombPts.push({ xFt: relX + b.xFt, zFt: Math.max(0, b.altitudeAglFt ?? (b.altitudeMslFt - elevation)) });
+    }
+    if (showSem) {
+      const semSamples = result.visualization?.semPathSamples ?? result.sem?.samples ?? [];
+      const conceptCut = result.sem?.conceptSemEndTimeSec ?? ((result.sem?.semEnd?.timeSec ?? 8) + 3);
+      for (const s of semSamples) {
+        if (s.timeSec > conceptCut + 0.05) break;
+        semPts.push({ xFt: relX + s.downRangeFt, zFt: Math.max(0, s.altitudeAglFt ?? (s.altitudeMslFt - elevation)) });
+      }
+    }
+  } else {
+    // LEVEL
+    const bombFt = (p.bombRangeNm ?? 0) * FT_PER_NM;
+    const relAgl = p.effectiveReleaseAltitudeMslFt - elevation;
+    const leadFt = Math.max((p.groundRangeNm ?? p.bombRangeNm ?? 0) * FT_PER_NM - bombFt, Math.min(3000, bombFt * 0.22));
+    releasePt = { xFt: -bombFt, zFt: relAgl };
+    deliveryPts.push({ xFt: -bombFt - leadFt, zFt: relAgl }, releasePt);
+    const rawBomb = result.visualization?.bombTrajectorySamples ?? [];
+    if (rawBomb.length >= 2) {
+      for (const b of rawBomb) {
+        const dx = b.downRangeNm != null ? b.downRangeNm * FT_PER_NM : (b.xFt ?? 0);
+        bombPts.push({ xFt: -bombFt + dx, zFt: Math.max(0, b.altitudeAglFt ?? (b.altitudeMslFt - elevation)) });
+      }
+    } else {
+      for (let i = 0; i <= 24; i += 1) {
+        const f = i / 24;
+        bombPts.push({ xFt: -bombFt + bombFt * f, zFt: Math.max(0, relAgl * (1 - f * f)) });
+      }
+    }
+  }
+
+  return { entry, mode, elevation, deliveryPts, bombPts, semPts, stations, releasePt };
+}
+
+/**
+ * Target-aligned multi-condition 2D Profile Overlap View (owner 2026-12-31).
+ * Uses per-condition aircraft colors (#1-#4); solid = delivery path, dashed = bomb trajectory,
+ * short-dashed = SEM egress (only when showSem is true, with half-size 0.75x F-16 at maneuver end).
+ */
+export function renderBdpOverlapProfileViewV1_1b(svg, entries, options = {}) {
+  if (!(svg instanceof SVGElement)) throw new TypeError("svg must be an SVGElement");
+  const showSem = options.showSem === true;
+  const validEntries = Array.isArray(entries)
+    ? entries.filter((e) => e?.result?.public && e?.result?.canonicalInputs)
+    : [];
+
+  if (!validEntries.length) {
+    const emptyH = 220;
+    svg.replaceChildren();
+    svg.setAttribute("viewBox", `0 0 ${WIDTH} ${emptyH}`);
+    svg.style.aspectRatio = `${WIDTH} / ${emptyH}`;
+    const root = svgNode("g", { "data-view": "bdp-profile-overlap-v1.1b" });
+    root.append(svgNode("rect", { x: 0, y: 0, width: WIDTH, height: emptyH, fill: SVG_DIAGRAM_COLORS_V0_1.background }));
+    appendText(root, WIDTH / 2, emptyH / 2, "표시할 조건(#1–#4)을 선택하세요", { anchor: "middle", size: 14, weight: 700, color: "#64748b" });
+    svg.append(root);
+    return { entryCount: 0, showSem, legend: [], legendNotes: [], legendColumns: 2 };
+  }
+
+  const series = validEntries.map((entry) => extractTargetAlignedProfile(entry, showSem));
+
+  let xMinFt = -1000;
+  let xMaxFt = 0;
+  let yMaxFt = 1000;
+  for (const s of series) {
+    for (const pt of [...s.deliveryPts, ...s.bombPts, ...s.semPts]) {
+      if (pt.xFt < xMinFt) xMinFt = pt.xFt;
+      if (pt.xFt > xMaxFt) xMaxFt = pt.xFt;
+      if (pt.zFt > yMaxFt) yMaxFt = pt.zFt;
+    }
+  }
+
+  const rawSpanX = Math.max(1000, xMaxFt - xMinFt);
+  const padLeft = rawSpanX * 0.05;
+  const padRight = Math.max(rawSpanX * 0.05, 450);
+  const xStartFt = xMinFt - padLeft;
+  const xEndFt = xMaxFt + padRight;
+  const xSpanFt = xEndFt - xStartFt;
+
+  const plotW = PLOT_RIGHT - PLOT_LEFT;
+  const allDive = series.every((s) => s.mode === "DIVE");
+  const scaleX = plotW / xSpanFt;
+  const maxStretch = allDive ? 1.0 : 3.2;
+  const scaleY = Math.min(MAX_PLOT_H / (yMaxFt * 1.15), scaleX * maxStretch);
+  const plotH = Math.max(190, Math.min(MAX_PLOT_H, yMaxFt * 1.15 * scaleY));
+  const groundY = PLOT_TOP + plotH;
+  const xs = (xFt) => PLOT_LEFT + (xFt - xStartFt) * scaleX;
+  const ys = (zFt) => groundY - zFt * scaleY;
+  const HEIGHT = Math.round(groundY + 56);
+
+  svg.replaceChildren();
+  svg.setAttribute("viewBox", `0 0 ${WIDTH} ${HEIGHT}`);
+  svg.style.aspectRatio = `${WIDTH} / ${HEIGHT}`;
+
+  const root = svgNode("g", { "data-view": "bdp-profile-overlap-v1.1b", "data-show-sem": String(showSem) });
+  svg.append(root);
+  root.append(svgNode("rect", { x: 0, y: 0, width: WIDTH, height: HEIGHT, fill: SVG_DIAGRAM_COLORS_V0_1.background }));
+
+  const condListText = series.map((s) => `#${s.entry.number}`).join(" · ");
+  const titleSuffix = showSem ? " · SEM On" : "";
+  appendText(root, PLOT_LEFT, 32, `2D Profile Overlap (${condListText}${titleSuffix})`, {
+    anchor: "start", size: 15, weight: 900, color: "#0f172a",
+  });
+  const ratio = scaleY / scaleX;
+  if (ratio > 1.05) {
+    appendText(root, PLOT_RIGHT, 32, `Target-aligned · Vertical ${ratio.toFixed(1)}×`, {
+      anchor: "end", size: 11, weight: 700, color: "#64748b",
+    });
+  } else {
+    appendText(root, PLOT_RIGHT, 32, "Target-aligned · 1:1 true angles", {
+      anchor: "end", size: 11, weight: 700, color: "#64748b",
+    });
+  }
+
+  // Elevation handling: MSL when all selected conditions share Target elevation, else AGL
+  const refElev = series[0].elevation;
+  const sharedElev = series.every((s) => Math.abs(s.elevation - refElev) <= 1);
+  const altStep = yMaxFt > 14000 ? 5000 : yMaxFt > 6000 ? 2000 : 1000;
+  for (let z = altStep; z <= yMaxFt * 1.08; z += altStep) {
+    const py = ys(z);
+    if (py < PLOT_TOP - 8) continue;
+    root.append(svgNode("line", { x1: PLOT_LEFT, y1: py, x2: PLOT_RIGHT, y2: py, stroke: "#e2e8f0", "stroke-width": 1 }));
+    const labelAlt = sharedElev ? `${Math.round(z + refElev).toLocaleString()} ft` : `+${Math.round(z).toLocaleString()} ft`;
+    appendText(root, PLOT_LEFT - 10, py + 4, labelAlt, { anchor: "end", size: 10.5, weight: 600, color: "#64748b" });
+  }
+
+  // Vertical NM range grid ticks relative to Target (x = 0)
+  const spanNm = xSpanFt / FT_PER_NM;
+  const nmSteps = [0.25, 0.5, 1, 2, 5, 10];
+  const stepNm = nmSteps.find((st) => spanNm / st <= 8) ?? 10;
+  const stepFt = stepNm * FT_PER_NM;
+  const firstTick = Math.ceil(xStartFt / stepFt) * stepFt;
+  for (let xFt = firstTick; xFt <= xEndFt; xFt += stepFt) {
+    if (Math.abs(xFt) < 1) continue;
+    const px = xs(xFt);
+    if (px < PLOT_LEFT + 6 || px > PLOT_RIGHT - 6) continue;
+    root.append(svgNode("line", { x1: px, y1: PLOT_TOP, x2: px, y2: groundY, stroke: "#f1f5f9", "stroke-width": 1 }));
+    const distNm = Math.abs(xFt) / FT_PER_NM;
+    const lbl = `${Number.isInteger(distNm) ? distNm : distNm.toFixed(1)} NM`;
+    appendText(root, px, groundY + 18, lbl, { anchor: "middle", size: 10.5, weight: 600, color: "#64748b" });
+  }
+
+  // Ground line
+  root.append(svgNode("line", { x1: PLOT_LEFT - 16, y1: groundY, x2: PLOT_RIGHT + 16, y2: groundY, stroke: C.ground, "stroke-width": 2 }));
+
+  // Draw each selected condition in its aircraft color
+  const placedTags = [];
+  for (const s of series) {
+    const color = s.entry.color ?? C.flightPath;
+    const num = s.entry.number;
+    const delScreen = s.deliveryPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) }));
+    const bombScreen = s.bombPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) }));
+    const semScreen = s.semPts.map((pt) => ({ x: xs(pt.xFt), y: ys(pt.zFt) }));
+
+    // Delivery path (solid bold)
+    drawPath(root, delScreen, {
+      stroke: color, "stroke-width": 2.8, "stroke-linecap": "round",
+      "data-overlap-role": "delivery", "data-cond": String(num),
+    });
+
+    // Bomb trajectory (dashed)
+    drawPath(root, bombScreen, {
+      stroke: color, "stroke-width": 2.0, "stroke-dasharray": "6 5", "stroke-opacity": 0.88, "stroke-linecap": "round",
+      "data-overlap-role": "bomb", "data-cond": String(num),
+    });
+
+    // SEM egress (short-dashed, only when showSem is true)
+    if (showSem && semScreen.length >= 2) {
+      drawPath(root, semScreen, {
+        stroke: color, "stroke-width": 2.2, "stroke-dasharray": "3 3", "stroke-opacity": 0.82, "stroke-linecap": "round",
+        "data-overlap-role": "sem", "data-cond": String(num),
+      });
+    }
+
+    // Track / Loft / Toss station dots
+    for (const st of s.stations) {
+      root.append(svgNode("circle", {
+        cx: xs(st.xFt).toFixed(1), cy: ys(st.zFt).toFixed(1), r: 3.3,
+        fill: "#ffffff", stroke: color, "stroke-width": 1.8, "data-cond": String(num),
+      }));
+    }
+
+    // Release dot & condition tag #n (with vertical anti-collision stagger)
+    if (s.releasePt) {
+      const rx = xs(s.releasePt.xFt);
+      const ry = ys(s.releasePt.zFt);
+      root.append(svgNode("circle", {
+        cx: rx.toFixed(1), cy: ry.toFixed(1), r: 4.4,
+        fill: color, stroke: "#ffffff", "stroke-width": 1.6,
+        "data-overlap-role": "release", "data-cond": String(num),
+      }));
+      let ty = ry - 10;
+      for (const prev of placedTags) {
+        if (Math.abs(prev.x - rx) < 28 && Math.abs(prev.y - ty) < 14) {
+          ty = prev.y - 14;
+        }
+      }
+      if (ty < PLOT_TOP + 8) ty = ry + 16;
+      placedTags.push({ x: rx, y: ty });
+      const tag = svgNode("text", {
+        x: rx.toFixed(1), y: ty.toFixed(1),
+        "text-anchor": "middle", "font-size": 11.5, "font-weight": 850,
+        "font-family": "system-ui, sans-serif",
+        fill: color, stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke",
+        "data-overlap-role": "cond-tag", "data-cond": String(num),
+      }, `#${num}`);
+      root.append(tag);
+    }
+
+    // Half-size F-16 at maneuver end ONLY when showSem is true
+    if (showSem) {
+      const activeAcPts = semScreen.length >= 2 ? semScreen : delScreen;
+      if (activeAcPts.length >= 1) {
+        const end = activeAcPts[activeAcPts.length - 1];
+        let dx = 1;
+        let dy = 0;
+        for (let i = activeAcPts.length - 2; i >= 0; i -= 1) {
+          const ddx = end.x - activeAcPts[i].x;
+          const ddy = end.y - activeAcPts[i].y;
+          if (Math.hypot(ddx, ddy) >= 0.5) { dx = ddx; dy = ddy; break; }
+        }
+        const f16 = appendF16SideProfile(root, { x: end.x, y: end.y, dx, dy, fontSizePx: 11.5, heightRatio: 0.75 });
+        if (f16) f16.setAttribute("data-cond", String(num));
+      }
+    }
+  }
+
+  // Target marker at x = 0 on ground
+  const tgtX = xs(0);
+  root.append(svgNode("circle", { cx: tgtX.toFixed(1), cy: groundY.toFixed(1), r: 5.5, fill: "#dc2626", stroke: "#ffffff", "stroke-width": 1.6 }));
+  appendText(root, tgtX, groundY + 18, "Target", { anchor: "middle", size: 11.5, weight: 800, color: "#dc2626" });
+
+  const legend = [
+    ...series.map((s) => ({
+      label: `#${s.entry.number} ${s.entry.modeLabel ?? s.mode}`,
+      color: s.entry.color ?? C.flightPath,
+    })),
+    { label: "Solid: Flight path · Dashed: Bomb", color: "#475569", dashed: true },
+    ...(showSem ? [{ label: "Dotted: SEM egress + F-16", color: "#475569", dashed: true }] : []),
+  ];
+  const legendNotes = series.map((s) => {
+    const p = s.entry.result.public;
+    const dist = s.mode === "LOFT" ? `Loft ${formatNm(p.loftDistanceNm)} NM`
+      : s.mode === "DTOS" ? `MAP ${formatNm(p.groundRangeNm)} NM`
+      : s.mode === "DIVE" ? `MAP ${formatNm(p.groundRangeNm)} NM`
+      : `Bomb ${formatNm(p.bombRangeNm)} NM`;
+    return `#${s.entry.number} ${s.entry.modeLabel ?? s.mode}: Rel ${formatFt(p.effectiveReleaseAltitudeMslFt)} ft · Bomb ${formatNm(p.bombRangeNm)} NM · ${dist}`;
+  });
+
+  return { entryCount: series.length, showSem, legend, legendNotes, legendColumns: 2 };
 }
