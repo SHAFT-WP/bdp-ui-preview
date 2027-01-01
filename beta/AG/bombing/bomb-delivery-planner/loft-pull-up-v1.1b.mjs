@@ -1,14 +1,20 @@
 import { casToTas, machToTas, tasToCas } from "../../../common/airspeed/airspeed-v1.1.mjs";
 import { standardAtmosphere } from "../../../common/atmosphere/standard-atmosphere-v1.1.mjs";
-import { ADOPTED_PERFORMANCE_MODEL, evaluateAdoptedPerformance } from "../../../flight/aircraft-performance/adopted-performance-model-v1.1.mjs";
-import { calculateHffmThrust } from "../../../flight/aircraft-performance/work/hffm-thrust-v1.1.mjs";
-import { altitudeAreaWeights, pw229Reference } from "../../../flight/aircraft-performance/work/pw229-performance-v1.1.mjs";
+import {
+  ADOPTED_AB_PERFORMANCE_MODEL,
+  abThrottleAtElapsed,
+  evaluateAdoptedPerformance,
+} from "../../../flight/aircraft-performance/adopted-performance-model-v1.1.mjs";
+import {
+  AccelerationUnavailableError,
+  accelFromAdoptedThrottle,
+  adoptedThrustAccelerationGrid,
+} from "../../../flight/aircraft-performance/adopted-acceleration-grid-v1.1.mjs";
 import { ROLL_IN_MIL_PREMISES } from "./roll-in-v1.1.mjs";
 import { calculateLoftBallistics } from "./loft-ballistics-v1.1b.mjs";
 
 const G = 32.174;
 const KT_TO_FPS = 1.687809857;
-const MPS_TO_FPS = 1 / 0.3048;
 const FT_PER_NM = 6076.11549;
 const DEG = Math.PI / 180;
 
@@ -17,8 +23,9 @@ export const LOFT_PULL_UP_MODEL_V1_1B = Object.freeze({
   version: "1.1b",
   speedModels: Object.freeze(["MIL", "MAX_AB", "HOLD"]),
   powerRegimes: Object.freeze(["MIL", "MAX_AB", "AB", "MAX_AB_CLAMPED", "PARTIAL_MIL", "IDLE_CLAMPED", "HOLD"]),
-  throttleLaw: "JSBSim FGTurbine continuous law on HFFM F100-PW-229 MIL/MAX_AB tables with BMS 4.38.2 1.5 s AB light-up ramp",
-  abSpoolUpSec: 1.5,
+  performanceEntry: `${ADOPTED_AB_PERFORMANCE_MODEL.id} ${ADOPTED_AB_PERFORMANCE_MODEL.version}`,
+  throttleLaw: ADOPTED_AB_PERFORMANCE_MODEL.throttleLaw,
+  abSpoolUpSec: ADOPTED_AB_PERFORMANCE_MODEL.abSpoolUpSec,
   releaseRegimes: Object.freeze(["STABILIZED_HOLD", "STABILIZED", "ON_PULL_RELEASE", "ON_PULL"]),
   stepSec: 0.05,
   maxClimbHoldSec: 45,
@@ -58,159 +65,25 @@ function illinois(f, a, b, fa, fb, tol = 1e-10) {
   return (a + b) / 2;
 }
 
-// Fast bilinear (altitude, TAS) grid returning exact { aIdle, aMil, aMaxAb, b } in ft/s^2.
-// Thrust tables: HFFM F100-PW-229 MIL & MAX_AB (hffm-thrust-v1.1.mjs, unmodified).
-// Drag & mass: adopted PW229_MODEL_V0_1 (A-G premise).
-// Throttle interpolation (throttle in [0, 2], JSBSim FGTurbine continuous law):
-//   - throttle in [0, 1]: aThrust = aIdle + (aMil - aIdle) * throttle^2
-//   - throttle in [1, 2]: aThrust = aMil  + (aMaxAb - aMil) * (throttle - 1)
-// Net longitudinal accel (excluding gravity -g*sin(gamma)): aThrust - b * n^2.
-const thrustGrids = new Map();
-
+// Shared bilinear (altitude, TAS) thrust grid from flight/aircraft-performance (SPEC §17).
+// Wraps AccelerationUnavailableError as LoftPullUpError("PERFORMANCE_UNAVAILABLE") for LOFT callers.
 export function getThrustAccelerationGrid({ fuelKg, aoaDeg }) {
-  const key = `${fuelKg}|${aoaDeg}`;
-  let grid = thrustGrids.get(key);
-  if (grid) return grid;
-
-  const dh = 50;
-  const dv = 1;
-  const nodes = new Map();
-  const model = ADOPTED_PERFORMANCE_MODEL;
-
-  const evalNode = (i, j) => {
-    const k = i * 100000 + j;
-    let val = nodes.get(k);
-    if (val) return val;
-
-    const altitudeMslFt = Math.max(0, i * dh);
-    const tasKt = Math.max(80, j * dv);
-    const casKt = tasToCas(tasKt, altitudeMslFt);
-    const atm = standardAtmosphere(altitudeMslFt);
-    const mach = tasKt / atm.soundSpeedKt;
-
-    try {
-      let massKg;
-      let parasiticDragN;
-      let inducedDrag1GN;
-      let thrustMilN;
-
-      if (mach <= 1.0) {
-        const perf = evaluateAdoptedPerformance({
-          altitudeMslFt,
-          casKt,
-          fuelKg,
-          loadFactorG: 1,
-          aoaDeg,
-          verticalSpeedMps: 0,
-        }, { allowResearchExtrapolation: true });
-        massKg = perf.massKg;
-        parasiticDragN = perf.parasiticDragN;
-        inducedDrag1GN = perf.inducedDragN;
-        thrustMilN = perf.thrustN;
-      } else {
-        // High-speed AB domain (1.0 < Mach <= 1.2): MIL curve tops out at M=1.0; evaluate drag at actual Mach.
-        const ref = pw229Reference({
-          altitudeMslFt,
-          casKt,
-          fuelKg,
-          loadFactorG: 1,
-          aoaDeg,
-          verticalSpeedMps: 0,
-        }, model.nonFuelMassLb);
-        const weights = altitudeAreaWeights(model.drag.altitudeKnotsFt, altitudeMslFt);
-        const dragAreaM2 = model.drag.areaM2[0] + model.drag.areaM2[1] * ref.mach * ref.mach
-          + weights.reduce((sum, w, idx) => sum + w * model.drag.altitudeAreaM2[idx], 0);
-        massKg = ref.massKg;
-        parasiticDragN = ref.qPa * dragAreaM2;
-        inducedDrag1GN = model.drag.inducedPerM2 * (ref.weightN ** 2) / ref.qPa;
-        const milAtEdge = calculateHffmThrust({
-          engineModel: model.engineModel,
-          powerSetting: "MIL",
-          altitudeMslFt,
-          mach: 1.0,
-        });
-        if (!milAtEdge.validation.valid) {
-          val = { error: `MIL thrust unavailable at ${Math.round(altitudeMslFt)} ft MSL, M ${mach.toFixed(2)}` };
-          nodes.set(k, val);
-          return val;
+  const shared = adoptedThrustAccelerationGrid({ fuelKg, aoaDeg });
+  return {
+    terms(altitudeMslFt, tasFps) {
+      try {
+        return shared.terms(altitudeMslFt, tasFps);
+      } catch (err) {
+        if (err instanceof AccelerationUnavailableError) {
+          throw new LoftPullUpError("PERFORMANCE_UNAVAILABLE", err.message);
         }
-        thrustMilN = milAtEdge.thrustN * model.thrustScale;
+        throw err;
       }
-
-      const abLookup = calculateHffmThrust({
-        engineModel: model.engineModel,
-        powerSetting: "MAX_AB",
-        altitudeMslFt,
-        mach,
-      });
-      if (!abLookup.validation.valid) {
-        val = { error: `MAX_AB thrust unavailable at ${Math.round(altitudeMslFt)} ft MSL, M ${mach.toFixed(2)}` };
-        nodes.set(k, val);
-        return val;
-      }
-      const thrustMaxAbN = abLookup.thrustN * model.thrustScale;
-
-      val = {
-        aIdle: (-parasiticDragN / massKg) * MPS_TO_FPS,
-        aMil: ((thrustMilN - parasiticDragN) / massKg) * MPS_TO_FPS,
-        aMaxAb: ((thrustMaxAbN - parasiticDragN) / massKg) * MPS_TO_FPS,
-        b: (inducedDrag1GN / massKg) * MPS_TO_FPS,
-      };
-    } catch (err) {
-      val = { error: `Performance unavailable at ${Math.round(altitudeMslFt)} ft MSL (${err.message})` };
-    }
-    nodes.set(k, val);
-    return val;
+    },
   };
-
-  let cellI = null;
-  let cellJ = null;
-  let n00 = null;
-  let n10 = null;
-  let n01 = null;
-  let n11 = null;
-
-  const terms = (altitudeMslFt, tasFps) => {
-    const x = Math.max(0, altitudeMslFt) / dh;
-    const y = (tasFps / KT_TO_FPS) / dv;
-    const i = Math.floor(x);
-    const j = Math.floor(y);
-    if (i !== cellI || j !== cellJ) {
-      cellI = null;
-      n00 = evalNode(i, j);
-      n10 = evalNode(i + 1, j);
-      n01 = evalNode(i, j + 1);
-      n11 = evalNode(i + 1, j + 1);
-      const failed = n00.error ? n00 : n10.error ? n10 : n01.error ? n01 : n11.error ? n11 : null;
-      if (failed) throw new LoftPullUpError("PERFORMANCE_UNAVAILABLE", failed.error);
-      cellI = i;
-      cellJ = j;
-    }
-    const fx = x - i;
-    const fy = y - j;
-    const lerp = (field) =>
-      (n00[field] * (1 - fx) + n10[field] * fx) * (1 - fy)
-      + (n01[field] * (1 - fx) + n11[field] * fx) * fy;
-    return {
-      aIdle: lerp("aIdle"),
-      aMil: lerp("aMil"),
-      aMaxAb: lerp("aMaxAb"),
-      b: lerp("b"),
-    };
-  };
-
-  grid = { terms };
-  thrustGrids.set(key, grid);
-  return grid;
 }
 
-export function accelFromThrottle(terms, loadFactorG, throttleNorm) {
-  const t = Math.max(0, Math.min(2, throttleNorm));
-  const aThrust = t >= 1
-    ? terms.aMil + (terms.aMaxAb - terms.aMil) * (t - 1)
-    : terms.aIdle + (terms.aMil - terms.aIdle) * t * t;
-  return aThrust - terms.b * loadFactorG * loadFactorG;
-}
+export const accelFromThrottle = accelFromAdoptedThrottle;
 
 function throttleForNetAccel(terms, loadFactorG, targetNetAccelFps2) {
   const reqThrustA = targetNetAccelFps2 + terms.b * loadFactorG * loadFactorG;
@@ -386,12 +259,8 @@ export function solveLoftPullUp({
   const resolvedAbSpoolSec = Math.max(0, Number.isFinite(abSpoolUpSec) ? abSpoolUpSec : LOFT_PULL_UP_MODEL_V1_1B.abSpoolUpSec);
   const thrustMode = speedModel === "MIL" || speedModel === "MAX_AB";
 
-  // BMS 4.38.2 Tacview F100-PW-229 AB light-up ramp: when throttle commands AB (> 1.0) at Pull-Up start,
-  // thrust ramps linearly from MIL (1.0) to target throttle over abSpoolUpSec (~1.5 s).
-  const throttleAtElapsed = (tElapsed, targetThrottle) => {
-    if (!(targetThrottle > 1.0) || !(resolvedAbSpoolSec > 1e-6)) return targetThrottle;
-    return 1.0 + (targetThrottle - 1.0) * Math.min(1.0, Math.max(0.0, tElapsed) / resolvedAbSpoolSec);
-  };
+  const throttleAtElapsed = (tElapsed, targetThrottle) =>
+    abThrottleAtElapsed(tElapsed, targetThrottle, resolvedAbSpoolSec);
 
   const flyPullUp = (peakG, holdSec, throttleVal, onStep = null) => {
     const q = planFor(peakG);
