@@ -1,5 +1,5 @@
-import { installResultPanel } from "./common/ui/result-panel-v1.1.mjs?v=c8acce1e9091";
-import { installSvgLegend } from "./common/diagram/svg-legend-v1.1.mjs?v=c8acce1e9091";
+import { installResultPanel } from "./common/ui/result-panel-v1.1.mjs?v=2b29cdc6d71c";
+import { installSvgLegend } from "./common/diagram/svg-legend-v1.1.mjs?v=2b29cdc6d71c";
 import {
   SVG_DIAGRAM_PRIMITIVES_V0_1,
   SVG_NS,
@@ -7,11 +7,11 @@ import {
   createOpenArrowMarker,
   svgNode,
   trimPolylineAtNodes,
-} from "./common/diagram/svg-primitives-v1.1.mjs?v=c8acce1e9091";
+} from "./common/diagram/svg-primitives-v1.1.mjs?v=2b29cdc6d71c";
 import {
   SVG_PNG_EXPORT_V0_1,
   saveSvgAsPng,
-} from "./common/diagram/svg-png-export-v1.1.mjs?v=c8acce1e9091";
+} from "./common/diagram/svg-png-export-v1.1.mjs?v=2b29cdc6d71c";
 
 window.BDPCommonDiagram = Object.freeze({
   primitivesModel: SVG_DIAGRAM_PRIMITIVES_V0_1,
@@ -45,10 +45,10 @@ window.BDPTopLegend = Object.freeze({
   },
 });
 
-await import("./bdp-graph-renderers.js?v=c8acce1e9091");
-await import("./bdp-top-view-visibility.js?v=c8acce1e9091");
+await import("./bdp-graph-renderers.js?v=2b29cdc6d71c");
+await import("./bdp-top-view-visibility.js?v=2b29cdc6d71c");
 // Core before adapter: the adapter reads BDPV2Core's capabilities at startup. The core is AG BDP v0.4
 // (bdp-core-v1.1.mjs, owner 2026-11-30); the Rev1.9 extraction bdp-v2-core.js stays in this directory for its tests.
-await import("./bdp-core-v1.1.mjs?v=c8acce1e9091");
-await import("./bdp-ui-adapter.js?v=c8acce1e9091");
-await import("./bdp-v2-provider.js?v=c8acce1e9091");
+await import("./bdp-core-v1.1.mjs?v=2b29cdc6d71c");
+await import("./bdp-ui-adapter.js?v=2b29cdc6d71c");
+await import("./bdp-v2-provider.js?v=2b29cdc6d71c");

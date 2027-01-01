@@ -13,6 +13,25 @@ import {
 import { FRAGMENT_MARGIN_MODES, SEM_FRAGMENT_MODEL_V0_1, calculateSemPathAndFragment, fragmentCylinder } from "./sem-fragment-v1.1.mjs";
 import { NLT_AFTER_IMPACT_MODEL_V0_1, calculateNltAfterImpact } from "./nlt-after-impact-v1.1.mjs";
 import { SEM_TURN_MODEL_V0_1 } from "./sem-turn-v1.1.mjs";
+import {
+  LOFT_DTOS_MODEL_V1_1B,
+  LoftDtosSolveError,
+  LoftPullUpError,
+  calculateLoftOrDtosDeliveryFull,
+  designLoftOrDtosProfile,
+} from "./loft-dtos-v1.1b.mjs";
+import { ACTIVE_BALLISTIC_MODEL_ID, calculateBombTrajectory } from "./ballistics-v1.1.mjs";
+import { getWeaponById } from "./weapon-data-v1.1.mjs";
+import { casToTas, machToTas, tasToCas } from "../../../common/airspeed/airspeed-v1.1.mjs";
+import { windComponents } from "./flight-path-wind-v1.1.mjs";
+
+export const DELIVERY_MODES = Object.freeze(["LEVEL", "DIVE", "LOFT", "DTOS"]);
+export const DELIVERY_MODE_LABELS = Object.freeze({
+  LEVEL: "Level",
+  DIVE: "Dive",
+  LOFT: "Loft",
+  DTOS: "DTOS",
+});
 
 // BDP v0.4 (owner 2026-10-15, SPEC §5.1): the v0.3 facade with the Roll-in v0.2 model — technique B with linear
 // roll / G / roll-out rate onsets and a solved Roll-in Bank. Consumed by Offset only for now; the BDP page, BOX
@@ -245,8 +264,190 @@ function rollInV0_2ForOneCall(popUp = {}) {
   };
 }
 
+function solveLevelStraightIn(rawInput) {
+  const FT_PER_NM = 6076.11549;
+  const KT_TO_MPS = 1852 / 3600;
+  const weapon = getWeaponById(rawInput.weaponId ?? "M82");
+  const targetElevationMslFt = rawInput.targetElevationMslFt ?? 31;
+  const initialAltitudeMslFt = rawInput.initialAltitudeMslFt;
+  if (!(typeof initialAltitudeMslFt === "number" && Number.isFinite(initialAltitudeMslFt) && initialAltitudeMslFt > targetElevationMslFt)) {
+    throw new RangeError("LEVEL initialAltitudeMslFt must be finite and above targetElevationMslFt");
+  }
+  const initialSpeedMode = rawInput.initialSpeedMode ?? "CAS";
+  const initialSpeedValue = rawInput.initialSpeedValue;
+  if (!(typeof initialSpeedValue === "number" && Number.isFinite(initialSpeedValue) && initialSpeedValue > 0)) {
+    throw new RangeError("LEVEL initialSpeedValue must be finite and > 0");
+  }
+  const initialTasKt = initialSpeedMode === "MACH"
+    ? machToTas(initialSpeedValue, initialAltitudeMslFt)
+    : casToTas(initialSpeedValue, initialAltitudeMslFt);
+  const initialCasKt = initialSpeedMode === "CAS" ? initialSpeedValue : tasToCas(initialTasKt, initialAltitudeMslFt);
+  const releaseSpeedKcas = rawInput.releaseSpeedKcas ?? initialCasKt;
+  const windDirectionDeg = rawInput.windDirectionDeg ?? 0;
+  const windSpeedKt = rawInput.windSpeedKt ?? 0;
+  const fragmentHeightMarginPercent = rawInput.fragmentHeightMarginPercent ?? 10;
+  const fragmentMarginAppliesTo = fragmentMarginMode(rawInput.fragmentMarginAppliesTo);
+  const trackingTimeSec = Math.round(rawInput.trackingTimeSec ?? 5);
+  if (!(trackingTimeSec >= 0)) throw new RangeError("LEVEL trackingTimeSec must be >= 0");
+
+  const fragment = fragmentCylinder({
+    weapon,
+    targetElevationMslFt,
+    fragmentHeightMarginPercent,
+    fragmentMarginAppliesTo,
+  });
+  const minAltMslFt = targetElevationMslFt + fragment.heightAglFt;
+  const enteredReleaseMslFt = rawInput.releaseAltitudeMslFt ?? initialAltitudeMslFt;
+  const effectiveReleaseAltitudeMslFt = rawInput.releaseBelowNlt === "FLY"
+    ? enteredReleaseMslFt
+    : Math.max(enteredReleaseMslFt, minAltMslFt);
+  const releaseAglFt = effectiveReleaseAltitudeMslFt - targetElevationMslFt;
+  const releaseTasKt = casToTas(releaseSpeedKcas, effectiveReleaseAltitudeMslFt);
+  const ballisticModelId = rawInput.ballisticModelId ?? ACTIVE_BALLISTIC_MODEL_ID;
+
+  const bomb = calculateBombTrajectory({
+    params: {
+      diveAngleDeg: 0,
+      releaseAglFt,
+      windDirectionDeg,
+      windSpeedMps: windSpeedKt * KT_TO_MPS,
+      flightPathReference: "GROUND",
+    },
+    weapon,
+    releaseTasKt,
+    modelId: ballisticModelId,
+  });
+  const wind = windComponents(windDirectionDeg, windSpeedKt);
+  const groundSpeedKt = Math.max(1, releaseTasKt + wind.along);
+  const downRangeTravelNm = (groundSpeedKt * trackingTimeSec) / 3600;
+  const bombRangeNm = bomb.bombRangeFt / FT_PER_NM;
+  const groundRangeNm = downRangeTravelNm + bombRangeNm;
+
+  return {
+    model: { ...BOMB_DELIVERY_PLANNER_MODEL_V0_4 },
+    deliveryMode: "LEVEL",
+    deliveryModeLabel: DELIVERY_MODE_LABELS.LEVEL,
+    weapon,
+    canonicalInputs: {
+      deliveryMode: "LEVEL",
+      weaponId: weapon.id,
+      targetElevationMslFt,
+      initialAltitudeMslFt: effectiveReleaseAltitudeMslFt,
+      initialSpeedMode,
+      initialSpeedValue,
+      diveAngleDeg: 0,
+      angleOffDeg: 0,
+      trackingTimeSec,
+      releaseAltitudeMslFt: enteredReleaseMslFt,
+      releaseSpeedKcas,
+      windDirectionDeg,
+      windSpeedKt,
+      fragmentHeightMarginPercent,
+      fragmentMarginAppliesTo,
+      ballisticModelId,
+    },
+    public: {
+      deliveryMode: "LEVEL",
+      deliveryModeLabel: DELIVERY_MODE_LABELS.LEVEL,
+      diveAngleDeg: 0,
+      angleOffDeg: 0,
+      resolvedInitialAltitudeMslFt: effectiveReleaseAltitudeMslFt,
+      trackPointAltitudeMslFt: effectiveReleaseAltitudeMslFt,
+      trackingTimeSec,
+      effectiveReleaseAltitudeMslFt,
+      releaseSpeedKcas,
+      releaseTasKt,
+      downRangeTravelNm,
+      bombRangeNm,
+      bombRangeFt: bomb.bombRangeFt,
+      bombTofSec: bomb.bombTofSec,
+      impactAngleDeg: bomb.impactAngleDeg,
+      impactSpeedKt: bomb.impactSpeedKt,
+      windDriftFt: bomb.windDriftFt,
+      groundRangeNm,
+      rollInRangeNm: groundRangeNm,
+      baseDistanceNm: 0,
+      baseDistanceSlantNm: releaseAglFt / FT_PER_NM,
+      leadAngleDeg: 0,
+      rollInAngleOffDeg: 0,
+      rollInBankAngleDeg: 0,
+      rollInTimeSec: 0,
+      rollInAltitudeLossFt: 0,
+      minAltMslFt,
+      nltReleaseMslFt: minAltMslFt,
+      minTargetRangeSlantNm: releaseAglFt / FT_PER_NM,
+      semMinimumAltitudeMslFt: null,
+      semMinimumAltitudeAglFt: null,
+      semLevelOffTimeSec: null,
+      fragment,
+      fragmentCheck: { applicable: false },
+      sem: null,
+    },
+    local: {
+      aimOffPointRangeNm: null,
+      aimOffAngleDeg: null,
+      aimOffDistanceNm: null,
+      aimOffDistanceFt: null,
+    },
+    rollIn: null,
+    bomb,
+    visualization: {
+      rollInTrajectorySamples: [],
+      semPathSamples: [],
+      fragmentEnvelope: [],
+    },
+    diagnostics: {
+      ballisticModelId,
+      levelStraightIn: true,
+    },
+  };
+}
+
 // Full-precision result for BE-to-BE composition; calculateBombDeliveryV0_4 truncates for FEs (docs/FE-BE-RULES.md).
+// v1.1.b (owner 2026-12-23/28/29):
+// - Omitted deliveryMode runs Official v1.1 unchanged (100% consumer backward compatibility).
+// - Explicit "DIVE" enforces positive-only diveAngleDeg > 0.
+// - "LEVEL" enforces diveAngleDeg = 0 with universal Angle-Off (default 0° straight-in, > 0° level Roll-in).
+// - "LOFT" and "DTOS" route to loft-dtos-v1.1b.mjs without touching the base DIVE core.
 export function calculateBombDeliveryV0_4Full(rawInput) {
+  const explicitMode = rawInput?.deliveryMode;
+  const deliveryMode = explicitMode ?? "DIVE";
+  if (!DELIVERY_MODES.includes(deliveryMode)) {
+    throw new RangeError(`deliveryMode must be one of ${DELIVERY_MODES.join(", ")}`);
+  }
+  if (deliveryMode === "LOFT" || deliveryMode === "DTOS") {
+    return cachedCalculation("bdp-loft-dtos-v1.1b", { model: LOFT_DTOS_MODEL_V1_1B, rawInput }, () => calculateLoftOrDtosDeliveryFull(rawInput));
+  }
+  if (deliveryMode === "LEVEL") {
+    if (rawInput.diveAngleDeg !== undefined && rawInput.diveAngleDeg !== null && rawInput.diveAngleDeg !== 0) {
+      throw new RangeError("LEVEL deliveryMode requires diveAngleDeg === 0 (or omitted)");
+    }
+    const angleOffDeg = rawInput.angleOffDeg ?? 0;
+    if (!(typeof angleOffDeg === "number" && Number.isFinite(angleOffDeg) && angleOffDeg >= 0 && angleOffDeg < 180)) {
+      throw new RangeError("LEVEL angleOffDeg must be >= 0 and < 180");
+    }
+    if (angleOffDeg === 0) {
+      return cachedCalculation("bdp-level-v1.1b", { model: BOMB_DELIVERY_PLANNER_MODEL_V0_4, rawInput }, () => solveLevelStraightIn(rawInput));
+    }
+    const levelInitAlt = rawInput.initialAltitudeMslFt;
+    const levelCas = rawInput.releaseSpeedKcas ?? (
+      rawInput.initialSpeedMode === "MACH"
+        ? tasToCas(machToTas(rawInput.initialSpeedValue, levelInitAlt), levelInitAlt)
+        : rawInput.initialSpeedValue
+    );
+    const levelInput = canonicalInput({
+      ...rawInput,
+      diveAngleDeg: 0,
+      angleOffDeg,
+      rollInG: rawInput.rollInG ?? 4,
+      releaseAltitudeMslFt: rawInput.releaseAltitudeMslFt ?? levelInitAlt,
+      releaseSpeedKcas: levelCas,
+    });
+    return cachedCalculation("bdp-v0.4", { model: BOMB_DELIVERY_PLANNER_MODEL_V0_4, core: BOMB_DELIVERY_PLANNER_MODEL_V0_2, input: levelInput }, () => solveCanonical(levelInput));
+  }
+  if (explicitMode === "DIVE" && !(rawInput.diveAngleDeg > 0)) {
+    throw new RangeError("DIVE deliveryMode requires diveAngleDeg > 0 (use LEVEL for 0°)");
+  }
   const input = canonicalInput(rawInput);
   return cachedCalculation("bdp-v0.4", { model: BOMB_DELIVERY_PLANNER_MODEL_V0_4, core: BOMB_DELIVERY_PLANNER_MODEL_V0_2, input }, () => solveCanonical(input));
 }
@@ -442,8 +643,12 @@ export function calculateBombDeliveryV0_4(rawInput) {
 
 export {
   FRAGMENT_MARGIN_MODES,
+  LOFT_DTOS_MODEL_V1_1B,
+  LoftDtosSolveError,
+  LoftPullUpError,
   ROLL_IN_LARGE_BANK_WARNING_DEG,
   ROLL_IN_ONSET_DEFAULTS,
   ROLL_IN_SPEED_MODELS,
   RollInSolveError,
+  designLoftOrDtosProfile,
 };
