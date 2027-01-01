@@ -193,13 +193,21 @@ function bdpFormMarkup(number) {
           <output class="readout" data-out-nlt="${number}">-</output>
           <span class="unit">Result · minimum safe release</span>
         </label>
+        <label class="field" data-mode-show="LOFT DTOS">
+          <span>Pull-up Power</span>
+          <select data-cond="${number}" data-field="pullUpSpeedModel">
+            <option value="MIL">MIL (HFFM PW-229)</option>
+            <option value="MAX_AB">MAX AB (BMS 1.5 s ramp)</option>
+          </select>
+          <span class="unit">Unlocked pull-up thrust (LOCK overrides)</span>
+        </label>
         <label class="field">
           <span class="lock-title">
             <span>Release Speed (kcas) <span class="bdp-power-tag" data-power-tag="${number}" hidden>MIL</span></span>
             <button type="button" class="lock-button" data-mode-show="LOFT DTOS" data-cond="${number}" data-toggle="releaseSpeedLocked" aria-pressed="false">LOCK</button>
           </span>
           <input type="text" inputmode="decimal" data-cond="${number}" data-field="releaseSpeedKcas">
-          <span class="unit" data-note-rel-spd="${number}">UNLOCK: MIL thrust · LOCK: AB/Throttle</span>
+          <span class="unit" data-note-rel-spd="${number}">UNLOCK: Pull-up Power · LOCK: AB/Throttle</span>
         </label>
 
         <label class="field">
@@ -445,14 +453,15 @@ function syncFormFromModel(number) {
     if (pub && (mode === "LOFT" || mode === "DTOS")) {
       pTag.hidden = false;
       if (!pub.releaseSpeedLocked) {
-        pTag.textContent = "MIL";
-        pTag.classList.remove("ab");
+        const isMaxAb = pub.powerRegime === "MAX_AB";
+        pTag.textContent = isMaxAb ? "MAX AB" : "MIL";
+        pTag.classList.toggle("ab", isMaxAb);
       } else if (pub.powerRegime === "AB") {
         pTag.textContent = `AB ${Math.round((pub.requiredAbFraction ?? 0) * 100)}%`;
         pTag.classList.add("ab");
       } else {
         pTag.textContent = pub.powerRegime ?? "LOCK";
-        pTag.classList.remove("ab");
+        pTag.classList.toggle("ab", pub.powerRegime === "MAX_AB_CLAMPED");
       }
     } else {
       pTag.hidden = true;

@@ -48,6 +48,8 @@ export const BDP_PROFILE_VIEW_V0_2 = Object.freeze({
   // 0.2.7 (2026-10-19, owner): the SEM legend row names the Level SEM turn (BDP v0.4.3); the path is drawn on the
   // attack axis (its down range), so a turn shows as the path's projection.
   // 0.2.8 (owner 2026-11-04): the SEM legend row names the CSEM turn and where it levels (BDP v0.4.6).
+  // 0.2.9 (owner 2026-12-31): when SEM is drawn (`semDetail` on, Dive > 10°), attach an orthographic side
+  // projection of the approved 3D F-16 mesh at the end of the SEM maneuver (belly-to-fin height = 0.75× label font size).
   version: "1.1",
   subject: "Dive",
   view: "Profile",

@@ -15,11 +15,50 @@ const DEG = Math.PI / 180;
 const SEA_LEVEL_PRESSURE_PA = 101325;
 const SEA_LEVEL_TEMP_K = 288.15;
 
+export const ACTIVE_LOFT_BALLISTIC_MODEL_ID = "bms-4.38-loft-acmi-v1";
+
+export const BMS_438_LOFT_ACMI_V1_CONFIG = Object.freeze({
+  modelId: "bms-4.38-loft-acmi-v1",
+  modelVersion: "1.0.0",
+  dragLaw: "fixed-horizontal",
+  timeStep: 0.01,
+  maxSteps: 24002,
+  sampleInterval: 0.1,
+  dragConstantFps2: 143,
+  lowDragScale: 0.2,
+  highDragEffective: 0.88,
+  highDragGravityFactor: 0.65,
+  separationTwoGSeconds: 0,
+  dragDelaySeconds: 1.7,
+  verticalDragScale: 0,
+  densityExponent: 0,
+  highDragAppliesInClimb: true,
+});
+
+export const BMS_438_LOFT_ACMI_V1_VALIDATION = Object.freeze({
+  provenance: "BMS TACVIEW CALIBRATION",
+  recorder: "Falcon BMS 4.38.2 / Tacview ACMI 2.1",
+  sourceFile: "2026-12-30_16-10-08.zip.acmi",
+  zipSha256: "e162cca64e3af265e226d264d426ea97a50bed1f44cf60f279a1c52e248c67f7",
+  textSha256: "9631121d76896393c9dbeb6987db21d4080491bf9bccf6021c62c0e56a0fbc60",
+  releaseCount: 3,
+  excludedPasses: "Pass #4 (cf36, recording ended mid-flight / pilot-confirmed mistake)",
+  weapons: "Mk-82 ×3 (+15.2° to +25.6° FPA, 406–486 KCAS, 13.4 kt tailwind FROM 001°)",
+  meanAbsRangeErrorFt: 18.4,
+  mean2dRmseFt: 11.6,
+  maxAbsTofErrorSec: 0.005,
+  maxAbsApexErrorFt: 1.6,
+  baselineMeanAbsRangeErrorFt: 172.7,
+  baselineMean2dRmseFt: 86.6,
+});
+
 export const LOFT_BALLISTICS_MODEL_V1_1B = Object.freeze({
   id: "bdp-loft-ballistics-v1.1b",
   version: "1.1b",
-  status: "PROTOTYPE / PROVISIONAL — awaiting BMS Tacview LOFT/DTOS calibration",
+  status: "BMS TACVIEW CALIBRATED (LD Mk-82 LOFT, Falcon BMS 4.38.2; HD LOFT provisional)",
+  activeModelId: ACTIVE_LOFT_BALLISTIC_MODEL_ID,
   supportedModelIds: Object.freeze([
+    "bms-4.38-loft-acmi-v1",
     "bms-4.38-acmi-v1",
     "freefalcon-legacy-v1",
     "loft-tunable-v0.1",
@@ -74,6 +113,12 @@ function effectiveDrag(raw, config) {
 }
 
 function resolveConfig(modelId, customConfig = null) {
+  if (modelId === "bms-4.38-loft-acmi-v1") {
+    return {
+      ...LOFT_TUNABLE_DEFAULT_CONFIG,
+      ...BMS_438_LOFT_ACMI_V1_CONFIG,
+    };
+  }
   if (modelId === "bms-4.38-acmi-v1") {
     return {
       ...LOFT_TUNABLE_DEFAULT_CONFIG,
@@ -121,7 +166,7 @@ export function calculateLoftBallistics({
   windDirectionDeg = 0,
   windSpeedKt = 0,
   flightPathReference = "GROUND",
-  modelId = ACTIVE_BALLISTIC_MODEL_ID,
+  modelId = ACTIVE_LOFT_BALLISTIC_MODEL_ID,
   ballisticConfig = null,
   collectSamples = true,
 }) {

@@ -4,7 +4,11 @@ import { windComponents } from "./flight-path-wind-v1.1.mjs";
 import { getWeaponById } from "./weapon-data-v1.1.mjs";
 import { ROLL_IN_ONSET_DEFAULTS, ROLL_IN_SPEED_MODELS, integrateRollInV0_2 } from "./roll-in-v1.1.mjs";
 import { flyDiveTrackMilForTime } from "./dive-track-mil-v1.1.mjs";
-import { calculateLoftBallistics, LOFT_BALLISTICS_MODEL_V1_1B } from "./loft-ballistics-v1.1b.mjs";
+import {
+  ACTIVE_LOFT_BALLISTIC_MODEL_ID,
+  calculateLoftBallistics,
+  LOFT_BALLISTICS_MODEL_V1_1B,
+} from "./loft-ballistics-v1.1b.mjs";
 import { solveLoftPullUp, LOFT_PULL_UP_MODEL_V1_1B, LoftPullUpError } from "./loft-pull-up-v1.1b.mjs";
 import { integrateLoftEgress, evaluateLoftDeconfliction, LOFT_EGRESS_MODEL_V1_1B } from "./loft-egress-v1.1b.mjs";
 
@@ -14,7 +18,7 @@ const DEG = Math.PI / 180;
 export const LOFT_DTOS_MODEL_V1_1B = Object.freeze({
   id: "bdp-loft-dtos-v1.1b",
   version: "1.1b",
-  status: "PROTOTYPE / WORK / v1.1.b — target v1.2 after BMS Tacview calibration",
+  status: "BMS 4.38.2 TACVIEW CALIBRATED (LD Mk-82 LOFT ballistics, 1.5 s AB spool-up, Full-G MIL-bleed Slice SEM)",
   deliveryModes: Object.freeze(["LOFT", "DTOS"]),
   deliveryModeLabels: Object.freeze({ LOFT: "Loft", DTOS: "DTOS" }),
   solveDrivers: Object.freeze(["ANGLE", "SEM_END_RANGE"]),
@@ -155,6 +159,8 @@ function normalizeLoftDtosInput(rawInput) {
   }
 
   const pullUpSpeedModel = choice("pullUpSpeedModel", rawInput.pullUpSpeedModel, LOFT_PULL_UP_MODEL_V1_1B.speedModels, "MIL");
+  const abSpoolUpSec = optionalFinite("abSpoolUpSec", rawInput.abSpoolUpSec) ?? LOFT_PULL_UP_MODEL_V1_1B.abSpoolUpSec;
+  if (abSpoolUpSec < 0) throw new RangeError("abSpoolUpSec must be >= 0");
   const releaseSpeedLocked = rawInput.releaseSpeedLocked ?? false;
   if (typeof releaseSpeedLocked !== "boolean") throw new TypeError("releaseSpeedLocked must be a boolean");
   const releaseSpeedKcas = optionalFinite("releaseSpeedKcas", rawInput.releaseSpeedKcas);
@@ -223,6 +229,7 @@ function normalizeLoftDtosInput(rawInput) {
     loftPullUpG,
     loftG: loftPullUpG,
     pullUpSpeedModel,
+    abSpoolUpSec,
     releaseSpeedLocked,
     releaseSpeedKcas,
     gOnsetRateGSec,
@@ -231,7 +238,7 @@ function normalizeLoftDtosInput(rawInput) {
     windDirectionDeg,
     windSpeedKt,
     fragmentHeightMarginPercent,
-    ballisticModelId: rawInput.ballisticModelId ?? ACTIVE_BALLISTIC_MODEL_ID,
+    ballisticModelId: rawInput.ballisticModelId ?? ACTIVE_LOFT_BALLISTIC_MODEL_ID,
     ballisticConfig: rawInput.ballisticConfig ?? null,
     semEnd,
     semTurnType,
@@ -257,6 +264,7 @@ function evaluateLoftDistanceAtAngle(angleDeg, holdTimeSec, ctx) {
     pullUpG: ctx.input.loftPullUpG,
     gOnsetRateGSec: ctx.input.gOnsetRateGSec,
     speedModel: ctx.pullUpSpeedModel,
+    abSpoolUpSec: ctx.input.abSpoolUpSec,
     releaseSpeedLocked: ctx.input.releaseSpeedLocked,
     targetReleaseSpeedKcas: ctx.input.releaseSpeedKcas,
     holdSpeedMode: ctx.input.initialSpeedMode,
@@ -380,6 +388,7 @@ function evaluateSemEndRangeAtAngle(angleDeg, ctx) {
     pullUpG: ctx.input.loftPullUpG,
     gOnsetRateGSec: ctx.input.gOnsetRateGSec,
     speedModel: ctx.pullUpSpeedModel,
+    abSpoolUpSec: ctx.input.abSpoolUpSec,
     releaseSpeedLocked: ctx.input.releaseSpeedLocked,
     targetReleaseSpeedKcas: ctx.input.releaseSpeedKcas,
     holdSpeedMode: ctx.input.initialSpeedMode,
@@ -695,6 +704,7 @@ export function calculateLoftOrDtosDeliveryFull(rawInput) {
     pullUpG: input.loftPullUpG,
     gOnsetRateGSec: input.gOnsetRateGSec,
     speedModel: pullUpSpeedModel,
+    abSpoolUpSec: input.abSpoolUpSec,
     releaseSpeedLocked: input.releaseSpeedLocked,
     targetReleaseSpeedKcas: input.releaseSpeedKcas,
     holdSpeedMode: input.initialSpeedMode,

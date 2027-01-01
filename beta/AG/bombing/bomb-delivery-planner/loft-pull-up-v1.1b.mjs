@@ -15,9 +15,10 @@ const DEG = Math.PI / 180;
 export const LOFT_PULL_UP_MODEL_V1_1B = Object.freeze({
   id: "bdp-loft-pull-up-v1.1b",
   version: "1.1b",
-  speedModels: Object.freeze(["MIL", "HOLD"]),
-  powerRegimes: Object.freeze(["MIL", "AB", "MAX_AB_CLAMPED", "PARTIAL_MIL", "IDLE_CLAMPED", "HOLD"]),
-  throttleLaw: "JSBSim FGTurbine continuous law on HFFM F100-PW-229 MIL/MAX_AB tables (PROVISIONAL)",
+  speedModels: Object.freeze(["MIL", "MAX_AB", "HOLD"]),
+  powerRegimes: Object.freeze(["MIL", "MAX_AB", "AB", "MAX_AB_CLAMPED", "PARTIAL_MIL", "IDLE_CLAMPED", "HOLD"]),
+  throttleLaw: "JSBSim FGTurbine continuous law on HFFM F100-PW-229 MIL/MAX_AB tables with BMS 4.38.2 1.5 s AB light-up ramp",
+  abSpoolUpSec: 1.5,
   releaseRegimes: Object.freeze(["STABILIZED_HOLD", "STABILIZED", "ON_PULL_RELEASE", "ON_PULL"]),
   stepSec: 0.05,
   maxClimbHoldSec: 45,
@@ -224,7 +225,7 @@ function throttleForNetAccel(terms, loadFactorG, targetNetAccelFps2) {
 }
 
 function createPullUpDynamics({ speedModel, holdSpeedMode, holdSpeedValue }) {
-  const thrustMode = speedModel === "MIL";
+  const thrustMode = speedModel === "MIL" || speedModel === "MAX_AB";
   const grid = thrustMode
     ? getThrustAccelerationGrid({ fuelKg: ROLL_IN_MIL_PREMISES.fuelKg, aoaDeg: ROLL_IN_MIL_PREMISES.nominalAoaDeg })
     : null;
@@ -342,6 +343,7 @@ export function solveLoftPullUp({
   pullUpG = 4,
   gOnsetRateGSec = 2,
   speedModel = "MIL",
+  abSpoolUpSec = LOFT_PULL_UP_MODEL_V1_1B.abSpoolUpSec,
   releaseSpeedLocked = false,
   targetReleaseSpeedKcas = null,
   holdSpeedMode = "CAS",
@@ -381,16 +383,26 @@ export function solveLoftPullUp({
     };
   };
 
+  const resolvedAbSpoolSec = Math.max(0, Number.isFinite(abSpoolUpSec) ? abSpoolUpSec : LOFT_PULL_UP_MODEL_V1_1B.abSpoolUpSec);
+  const thrustMode = speedModel === "MIL" || speedModel === "MAX_AB";
+
+  // BMS 4.38.2 Tacview F100-PW-229 AB light-up ramp: when throttle commands AB (> 1.0) at Pull-Up start,
+  // thrust ramps linearly from MIL (1.0) to target throttle over abSpoolUpSec (~1.5 s).
+  const throttleAtElapsed = (tElapsed, targetThrottle) => {
+    if (!(targetThrottle > 1.0) || !(resolvedAbSpoolSec > 1e-6)) return targetThrottle;
+    return 1.0 + (targetThrottle - 1.0) * Math.min(1.0, Math.max(0.0, tElapsed) / resolvedAbSpoolSec);
+  };
+
   const flyPullUp = (peakG, holdSec, throttleVal, onStep = null) => {
     const q = planFor(peakG);
-    const thFn = () => throttleVal;
     let t = 0;
+    const thFn = (tStart) => (tau) => throttleAtElapsed(tStart + tau, throttleVal);
     const step = (name) => (tau, s, n, th) => onStep?.(t + tau, s, n, th, name);
-    let s = dyn.phase(start, q.onsetSec, q.onsetN, thFn, step("onset"));
+    let s = dyn.phase(start, q.onsetSec, q.onsetN, thFn(t), step("onset"));
     t += q.onsetSec;
-    s = dyn.phase(s, holdSec, q.holdN, thFn, step("hold"));
+    s = dyn.phase(s, holdSec, q.holdN, thFn(t), step("hold"));
     t += holdSec;
-    s = dyn.phase(s, q.releaseSec, q.releaseN, thFn, step("g-release"));
+    s = dyn.phase(s, q.releaseSec, q.releaseN, thFn(t), step("g-release"));
     t += q.releaseSec;
     return { s, t, q };
   };
@@ -418,7 +430,7 @@ export function solveLoftPullUp({
       holdSec = illinois((h) => fpaError(peakG, h), lo, hi, fLo, fHi);
     }
 
-    const samples = recordSamples ? [{ t: 0, s: start, n: n0, throttle: throttleVal, phase: "pup" }] : null;
+    const samples = recordSamples ? [{ t: 0, s: start, n: n0, throttle: throttleAtElapsed(0, throttleVal), phase: "pup" }] : null;
     const pull = flyPullUp(
       peakG,
       holdSec,
@@ -452,12 +464,19 @@ export function solveLoftPullUp({
     chosen = solveNominalAtThrottle(1.0, true);
     milReleaseSpeedKcas = null;
   } else {
-    const milSol = solveNominalAtThrottle(1.0, !releaseSpeedLocked);
+    const unlockedDefaultMaxAb = speedModel === "MAX_AB";
+    const milSol = solveNominalAtThrottle(1.0, !releaseSpeedLocked && !unlockedDefaultMaxAb);
     milReleaseSpeedKcas = milSol.releaseCasKt;
 
     if (!releaseSpeedLocked) {
-      chosen = milSol;
-      powerRegime = "MIL";
+      if (unlockedDefaultMaxAb) {
+        chosen = solveNominalAtThrottle(2.0, true);
+        maxAbReleaseSpeedKcas = chosen.releaseCasKt;
+        powerRegime = "MAX_AB";
+      } else {
+        chosen = milSol;
+        powerRegime = "MIL";
+      }
     } else {
       resolvedTargetCas = targetReleaseSpeedKcas ?? startCasKt;
       const deltaFromMil = resolvedTargetCas - milReleaseSpeedKcas;
@@ -541,28 +560,28 @@ export function solveLoftPullUp({
   // Evaluate state along continuous nominal schedule at any exact time tQuery in [0, tStab]
   const stateAtTime = (tQuery) => {
     const q = pull.q;
-    const thFn = () => pullUpThrottle;
+    const thFn = (tStart) => (tau) => throttleAtElapsed(tStart + tau, pullUpThrottle);
     const t1 = q.onsetSec;
     const t2 = t1 + holdSec;
     const t3 = t2 + q.releaseSec;
     let s = start;
     if (tQuery <= t1) {
-      s = dyn.phase(s, tQuery, q.onsetN, thFn);
-      return { s, n: q.onsetN(tQuery), throttle: pullUpThrottle, phase: "onset" };
+      s = dyn.phase(s, tQuery, q.onsetN, thFn(0));
+      return { s, n: q.onsetN(tQuery), throttle: throttleAtElapsed(tQuery, pullUpThrottle), phase: "onset" };
     }
-    s = dyn.phase(s, t1, q.onsetN, thFn);
+    s = dyn.phase(s, t1, q.onsetN, thFn(0));
     if (tQuery <= t2) {
-      s = dyn.phase(s, tQuery - t1, q.holdN, thFn);
-      return { s, n: q.holdN(), throttle: pullUpThrottle, phase: "hold" };
+      s = dyn.phase(s, tQuery - t1, q.holdN, thFn(t1));
+      return { s, n: q.holdN(), throttle: throttleAtElapsed(tQuery, pullUpThrottle), phase: "hold" };
     }
-    s = dyn.phase(s, holdSec, q.holdN, thFn);
+    s = dyn.phase(s, holdSec, q.holdN, thFn(t1));
     if (tQuery <= t3) {
       const rem = tQuery - t2;
-      s = dyn.phase(s, rem, q.releaseN, thFn);
-      return { s, n: q.releaseN(rem), throttle: pullUpThrottle, phase: "g-release" };
+      s = dyn.phase(s, rem, q.releaseN, thFn(t2));
+      return { s, n: q.releaseN(rem), throttle: throttleAtElapsed(tQuery, pullUpThrottle), phase: "g-release" };
     }
-    s = dyn.phase(s, q.releaseSec, q.releaseN, thFn);
-    return { s: [s[0], s[1], gammaTarget, s[3]], n: nEnd, throttle: pullUpThrottle, phase: "climb-hold" };
+    s = dyn.phase(s, q.releaseSec, q.releaseN, thFn(t2));
+    return { s: [s[0], s[1], gammaTarget, s[3]], n: nEnd, throttle: throttleAtElapsed(t3, pullUpThrottle), phase: "climb-hold" };
   };
 
   const nominalEval = reachAt(stabState);
@@ -585,7 +604,7 @@ export function solveLoftPullUp({
     let climbClampedIdle = false;
     let climbMaxTh = pullUpThrottle;
 
-    if (speedModel === "MIL" && releaseSpeedLocked) {
+    if (thrustMode && releaseSpeedLocked) {
       climbThrottleAt = (_tau, st) => {
         const ctrl = dyn.holdCasThrottle(st, nEnd, resolvedTargetCas);
         if (ctrl.clamped === "MAX_AB") climbClampedMaxAb = true;
@@ -594,7 +613,7 @@ export function solveLoftPullUp({
         return ctrl.throttle;
       };
     } else {
-      climbThrottleAt = () => pullUpThrottle;
+      climbThrottleAt = (tau) => throttleAtElapsed(tStab + tau, pullUpThrottle);
     }
 
     const climbSamples = [...nominalSamples];
@@ -604,16 +623,17 @@ export function solveLoftPullUp({
     while (elapsed < requestedClimbHoldSec - 1e-9) {
       const dtChunk = Math.min(stepDt, requestedClimbHoldSec - elapsed);
       const tBase = tStab + elapsed;
+      const chunkThAt = (tau, st) => climbThrottleAt(elapsed + tau, st);
       s = dyn.phase(
         s,
         dtChunk,
         () => nEnd,
-        climbThrottleAt,
+        chunkThAt,
         (tau, st, n, th) => climbSamples.push({ t: tBase + tau, s: st, n, throttle: th, phase: "climb-hold" }),
       );
       elapsed += dtChunk;
       const cas = tasToCas(s[3] / KT_TO_FPS, s[1]);
-      if (speedModel === "MIL" && cas < LOFT_PULL_UP_MODEL_V1_1B.minSafeSpeedKcas) {
+      if (thrustMode && cas < LOFT_PULL_UP_MODEL_V1_1B.minSafeSpeedKcas) {
         throw new LoftPullUpError(
           "CLIMB_HOLD_SPEED_LIMIT",
           `Requested Loft/Toss Hold Time (${requestedClimbHoldSec.toFixed(1)} s) drops speed below ${LOFT_PULL_UP_MODEL_V1_1B.minSafeSpeedKcas} KCAS`,
@@ -627,7 +647,7 @@ export function solveLoftPullUp({
     climbHoldSec = requestedClimbHoldSec;
     loftHoldTimeSec = requestedClimbHoldSec;
     flownSamples = climbSamples;
-    if (speedModel === "MIL" && releaseSpeedLocked) {
+    if (thrustMode && releaseSpeedLocked) {
       climbHoldMaxThrottleNorm = climbMaxTh;
       effectiveThrottleNorm = Math.max(pullUpThrottle, climbMaxTh);
       const relCas = tasToCas(releaseState[3] / KT_TO_FPS, releaseState[1]);
@@ -650,7 +670,7 @@ export function solveLoftPullUp({
       let climbClampedIdle = false;
       let climbMaxTh = pullUpThrottle;
 
-      if (speedModel === "MIL" && releaseSpeedLocked) {
+      if (thrustMode && releaseSpeedLocked) {
         climbThrottleAt = (_tau, st) => {
           const ctrl = dyn.holdCasThrottle(st, nEnd, resolvedTargetCas);
           if (ctrl.clamped === "MAX_AB") climbClampedMaxAb = true;
@@ -659,7 +679,7 @@ export function solveLoftPullUp({
           return ctrl.throttle;
         };
       } else {
-        climbThrottleAt = () => pullUpThrottle;
+        climbThrottleAt = (tau) => throttleAtElapsed(tau, pullUpThrottle);
       }
 
       let s = stabState;
@@ -669,10 +689,11 @@ export function solveLoftPullUp({
       let solved = false;
       const stepDt = 0.25;
       while (t - tStab < LOFT_PULL_UP_MODEL_V1_1B.maxClimbHoldSec) {
-        const nextS = dyn.phase(s, stepDt, () => nEnd, climbThrottleAt);
+        const chunkThAt = (tau, st) => climbThrottleAt(t + tau, st);
+        const nextS = dyn.phase(s, stepDt, () => nEnd, chunkThAt);
         const nextT = t + stepDt;
         const nextCas = tasToCas(nextS[3] / KT_TO_FPS, nextS[1]);
-        if (speedModel === "MIL" && nextCas < LOFT_PULL_UP_MODEL_V1_1B.minSafeSpeedKcas) {
+        if (thrustMode && nextCas < LOFT_PULL_UP_MODEL_V1_1B.minSafeSpeedKcas) {
           throw new LoftPullUpError(
             "PUP_RANGE_TOO_FAR",
             `Requested Loft/Toss Distance (${(requestedPupRangeFt / FT_PER_NM).toFixed(2)} NM) exceeds climb speed limit`,
@@ -685,7 +706,7 @@ export function solveLoftPullUp({
           let hi = stepDt;
           for (let k = 0; k < 24; k += 1) {
             const m = (lo + hi) / 2;
-            const ms = dyn.phase(s, m, () => nEnd, climbThrottleAt);
+            const ms = dyn.phase(s, m, () => nEnd, chunkThAt);
             if (reachAt(ms).reachFt >= requestedPupRangeFt) hi = m;
             else lo = m;
           }
@@ -694,7 +715,7 @@ export function solveLoftPullUp({
             s,
             dtPart,
             () => nEnd,
-            climbThrottleAt,
+            chunkThAt,
             (tau, st, n, th) => climbSamples.push({ t: t + tau, s: st, n, throttle: th, phase: "climb-hold" }),
           );
           releaseTimeSec = t + dtPart;
@@ -717,7 +738,7 @@ export function solveLoftPullUp({
           s,
           stepDt,
           () => nEnd,
-          climbThrottleAt,
+          chunkThAt,
           (tau, st, n, th) => climbSamples.push({ t: t + tau, s: st, n, throttle: th, phase: "climb-hold" }),
         );
         s = nextS;
@@ -731,7 +752,7 @@ export function solveLoftPullUp({
           { maxReachableRangeNm: prevReach / FT_PER_NM, nominalPupRangeNm: nominalPupRangeFt / FT_PER_NM },
         );
       }
-      if (speedModel === "MIL" && releaseSpeedLocked) {
+      if (thrustMode && releaseSpeedLocked) {
         climbHoldMaxThrottleNorm = climbMaxTh;
         effectiveThrottleNorm = Math.max(pullUpThrottle, climbMaxTh);
         const relCas = tasToCas(releaseState[3] / KT_TO_FPS, releaseState[1]);
@@ -793,7 +814,7 @@ export function solveLoftPullUp({
         warnings.push("RELEASE_BELOW_HORIZON");
       }
       flownSamples = nominalSamples.filter((x) => x.t < releaseTimeSec - 1e-6);
-      flownSamples.push({ t: releaseTimeSec, s: releaseState, n: releaseN, throttle: pullUpThrottle, phase: relAt.phase });
+      flownSamples.push({ t: releaseTimeSec, s: releaseState, n: releaseN, throttle: relAt.throttle, phase: relAt.phase });
     }
   }
 
@@ -861,8 +882,9 @@ export function solveLoftPullUp({
   return {
     model: { ...LOFT_PULL_UP_MODEL_V1_1B },
     speedModel,
+    abSpoolUpSec: resolvedAbSpoolSec,
     powerRegime,
-    releaseSpeedLocked: speedModel === "MIL" ? Boolean(releaseSpeedLocked) : false,
+    releaseSpeedLocked: thrustMode ? Boolean(releaseSpeedLocked) : false,
     requestedReleaseSpeedKcas: resolvedTargetCas,
     milReleaseSpeedKcas,
     maxAbReleaseSpeedKcas,
@@ -891,7 +913,7 @@ export function solveLoftPullUp({
     release: releasePoint,
     warnings,
     samples: formattedSamples,
-    ...(speedModel === "MIL" && collectDomain
+    ...(thrustMode && collectDomain
       ? { milPremises: { ...ROLL_IN_MIL_PREMISES }, performanceDomain: performanceDomainOf(flownSamples) }
       : {}),
   };

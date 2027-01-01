@@ -17,7 +17,7 @@ export const LOFT_EGRESS_MODEL_V1_1B = Object.freeze({
   semEnds: Object.freeze(["LEVEL", "CLIMB"]),
   semTurnTypes: Object.freeze(["SLICE", "LEVEL"]),
   directions: Object.freeze(["LEFT", "RIGHT"]),
-  sliceSpeedLaw: "MIL_SUSTAINED_TURN (HFFM F100-PW-229 MIL thrust + PW229 drag)",
+  sliceSpeedLaw: "COMMANDED_G_MIL_ENERGY_BLEED (BMS 4.38.2 Tacview calibrated; HFFM MIL thrust + PW229 drag, stall guard < 260 KCAS)",
   defaults: Object.freeze({
     semEnd: "LEVEL",
     semTurnType: "SLICE",
@@ -72,18 +72,17 @@ function safeMilTerms(grid, altMslFt, tasFps) {
 }
 
 /**
- * MIL sustained-speed turn load factor (JSBSim / adopted HFFM F100-PW-229 + PW229 drag):
- * Solves a_MIL(h, V) - b(h, V) * n^2 - g * sin(gamma) = 0 for n, clamped to [minPullG, maxG].
- * - While climbing (gamma > 0): holds minPullG so the nose slices cleanly over the horizon without stalling.
- * - While descending (gamma < 0): gravity feeds energy back in, raising sustained G smoothly up to maxG.
+ * BMS 4.38.2 Tacview-calibrated Slice SEM load factor:
+ * Holds the pilot-commanded semTurnG through the inverted slice (allowing realistic MIL energy bleed over the top),
+ * gently easing G only below 260 KCAS corner/stall protection (minPullG = 1.8 G).
+ * Replaces the earlier climb-phase 1.8 G sustained clamp which overshot Apex by +600–730 ft and forced 78°–90° bank.
  */
-function sustainedMilTurnG(grid, altMslFt, tasFps, fpaRad, maxG) {
+function sliceTurnG(_grid, altMslFt, tasFps, _fpaRad, maxG) {
   const minPullG = Math.min(maxG, 1.8);
-  const terms = safeMilTerms(grid, altMslFt, tasFps);
-  if (!terms || !(terms.b > 1e-6)) return maxG;
-  const avail = terms.aMil - G * Math.sin(fpaRad);
-  const nSust = avail > terms.b ? Math.sqrt(avail / terms.b) : 1.0;
-  return Math.max(minPullG, Math.min(maxG, nSust));
+  const casKt = tasToCas(tasFps / KT_TO_FPS, Math.max(0, altMslFt));
+  if (casKt >= 260) return maxG;
+  const scale = Math.max(0.45, Math.min(1.0, (casKt - 180) / 80));
+  return Math.max(minPullG, Math.min(maxG, maxG * scale));
 }
 
 function milLongitudinalAccel(grid, altMslFt, tasFps, fpaRad, n) {
@@ -129,7 +128,7 @@ function flySliceSemManeuver({
     if (c.levelHold) {
       return [dx, dy, 0, 0, (G * c.n * Math.sin(c.bank)) / v, 0];
     }
-    const nEff = c.sustainedMil ? sustainedMilTurnG(grid, s[2], v, s[3], c.n) : c.n;
+    const nEff = c.sustainedMil ? sliceTurnG(grid, s[2], v, s[3], c.n) : c.n;
     const dv = milLongitudinalAccel(grid, s[2], v, s[3], nEff);
     return [
       dx,
@@ -168,7 +167,7 @@ function flySliceSemManeuver({
   const trace = recordTrace ? [{ t: 0, s: s.slice(), bank: 0, n: Math.cos(s[3]), phase: "release" }] : null;
   const push = (phaseName, time, st, ctrl) => {
     if (!trace) return;
-    const nActual = ctrl.sustainedMil ? sustainedMilTurnG(grid, st[2], st[5], st[3], ctrl.n) : ctrl.n;
+    const nActual = ctrl.sustainedMil ? sliceTurnG(grid, st[2], st[5], st[3], ctrl.n) : ctrl.n;
     trace.push({ t: time, s: st.slice(), bank: ctrl.bank, n: nActual, phase: phaseName });
   };
 
@@ -254,7 +253,7 @@ function flySliceSemManeuver({
       flyDuration(
         pullSec,
         (tau, st) => {
-          const targetN = sustainedMilTurnG(grid, st[2], st[5], st[3], semTurnG);
+          const targetN = sliceTurnG(grid, st[2], st[5], st[3], semTurnG);
           return {
             bank: bankRad,
             n: 1 + (targetN - 1) * Math.min(1, tau / pullSec),

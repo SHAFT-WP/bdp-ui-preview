@@ -40,13 +40,14 @@ export function defaultConditionInput(overrides = {}) {
     rollInRollRateDegSec: 60,
     rollOutRollRateDegSec: 55,
     gOnsetRateGSec: 2,
-    // Loft / DTOS 2-LOCK + Distance + G
+    // Loft / DTOS 2-LOCK + Distance + G + Pull-up Power
     loftAngleDeg: 30,
     loftAngleLocked: true,
     loftHoldTimeSec: 0,
     loftHoldTimeLocked: false,
     loftDistanceNm: null,
     loftG: 4,
+    pullUpSpeedModel: "MIL",
     // SEM / Recovery (Concept defaults: Slice SEM default for Loft/DTOS, 180° turn; CSEM supported)
     semEnd: "LEVEL",
     semTurnType: "SLICE",
@@ -141,6 +142,7 @@ export function buildBdpRequestFromCondition(cond) {
       loftHoldTimeSec: Math.round(Number(cond.loftHoldTimeSec) || 0),
       loftHoldTimeLocked: Boolean(cond.loftHoldTimeLocked),
       loftG: Number(cond.loftG) || 4,
+      pullUpSpeedModel: cond.pullUpSpeedModel === "MAX_AB" ? "MAX_AB" : "MIL",
       releaseSpeedLocked: Boolean(cond.releaseSpeedLocked),
       ...(cond.releaseSpeedLocked && Number.isFinite(Number(cond.releaseSpeedKcas))
         ? { releaseSpeedKcas: Number(cond.releaseSpeedKcas) }
@@ -310,6 +312,7 @@ const ALL_TABLE_COLUMNS = Object.freeze({
     if (!c.solved?.ok) return "-";
     const p = c.solved.result.public;
     const spd = Math.round(p.releaseSpeedKcas ?? c.solved.result.canonicalInputs.releaseSpeedKcas);
+    if (p.powerRegime === "MAX_AB") return `${spd} (MAX AB)`;
     if (p.releaseSpeedLocked && p.powerRegime === "AB") return `${spd} (AB ${Math.round((p.requiredAbFraction ?? 0) * 100)}%)`;
     return String(spd);
   } },
